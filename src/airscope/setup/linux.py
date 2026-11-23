@@ -667,7 +667,20 @@ class SetupLinux(Setup):
     modprobe unload to reach a clean cold state; ``install`` drives that through the Prompter."""
 
     def requires_setup(self, device_id: DeviceID) -> bool:
-        """True when a kernel driver is bound to the card, so a cold bring-up would collide."""
+        """Use a carefully guarded direct USB path for the selected RTL8814AU only."""
+        from airscope.device.manager import kernel_backend_selected
+        if kernel_backend_selected(device_id.vid, device_id.pid):
+            # The kernel-monitor backend captures through the bound kernel driver -- it REQUIRES the
+            # driver to stay bound, so kernel ownership is correct, not a setup/detach trigger. Do
+            # not route it through the PyUSB detach preflight or the "owned by the kernel" rejection.
+            return False
+        from airscope.setup.usb_handover import opt_in, preflight_8814
+        if opt_in(device_id):
+            ok, reason = preflight_8814(device_id)
+            if ok:
+                logger.info("RTL8814AU direct USB preflight passed: %s", reason)
+                return False
+            logger.warning("RTL8814AU direct USB preflight rejected: %s", reason)
         return kernel_driver_bound([(device_id.vid, device_id.pid)])
 
     async def install(self, device_id: DeviceID, ui: Prompter) -> DeviceID | None:
