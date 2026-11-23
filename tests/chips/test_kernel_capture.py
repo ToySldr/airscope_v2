@@ -2,7 +2,7 @@
 802.11 MPDU + RSSI. Pure logic of the kernel-monitor capture backend (chips/kernel_capture.py)."""
 import struct
 
-from airscope.chips.kernel_capture import radiotap_strip
+from airscope.chips.kernel_capture import KernelMonitorDriver, radiotap_strip
 
 # A plausible 802.11 beacon header (>=10 bytes; content irrelevant to radiotap stripping).
 _FRAME = bytes([0x80, 0x00]) + bytes(30)
@@ -70,6 +70,20 @@ def test_rejects_itlen_past_buffer():
 def test_rejects_too_short_payload():
     buf = _rt(_FLAGS_BIT, flags=0x00) + bytes(4)        # 4-byte payload < 10
     assert radiotap_strip(buf) is None
+
+
+def test_rx_stats_and_kernel_netdev_expose_real_identity():
+    # kernel_netdev is the REAL Linux interface (resolved by USB identity), and rx_stats carries
+    # per-adapter counters -- the evidence that each receiver is live on its own.
+    d = KernelMonitorDriver("wlan2", vid=0x0bda, pid=0x8813, bus=1, address=2)
+    assert d.kernel_netdev == "wlan2"
+    d._rx_raw, d._rx_parsed, d._rx_beacons, d._rx_dropped = 100, 80, 40, 20
+    d._channels_seen = {1, 6, 36}
+    d._channel = 6
+    s = d.rx_stats()
+    assert s["netdev"] == "wlan2" and s["vidpid"] == "0bda:8813"
+    assert (s["raw"], s["parsed"], s["beacons"], s["dropped"]) == (100, 80, 40, 20)
+    assert s["channels_seen"] == [1, 6, 36] and s["channel"] == 6
 
 
 def test_extended_present_words_are_skipped():

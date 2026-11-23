@@ -143,6 +143,21 @@ def _read_mac(netdev: str) -> Optional[str]:
         return None
 
 
+def _ifindex(netdev: str) -> Optional[int]:
+    try:
+        return int((_SYS_NET / netdev / "ifindex").read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _driver_of(netdev: str) -> Optional[str]:
+    """Kernel driver bound to ``netdev``'s device, via sysfs (for the identity cross-reference)."""
+    try:
+        return (_SYS_NET / netdev / "device" / "driver").resolve().name
+    except OSError:
+        return None
+
+
 # --------------------------------------------------------------------------- #
 # the backend                                                                  #
 # --------------------------------------------------------------------------- #
@@ -155,9 +170,10 @@ class KernelMonitorDriver(Driver):
     LINUX_REPLUG_AFTER_MODPROBE = False        # uses the bound kernel driver as-is; no modprobe
     DEVICE_REENUMERATES = False
 
-    def __init__(self, netdev: str):
+    def __init__(self, netdev: str, *, vid: int = 0, pid: int = 0, bus: int = 0, address: int = 0):
         super().__init__()
         self._netdev = netdev
+        self._vid, self._pid, self._bus, self._address = vid, pid, bus, address
         self.mac_address: Optional[str] = None
         self._channel: Optional[int] = None
         self.is_warm = False
@@ -166,13 +182,32 @@ class KernelMonitorDriver(Driver):
         self._rx_cb: Optional[Callable] = None
         self._on_lost: Optional[Callable] = None
         self._orig_type: str = "managed"
+        # Per-adapter RX stats (incremented on the reader thread; GIL-atomic int increments).
+        self._rx_raw = 0            # frames read off the AF_PACKET socket for THIS netdev
+        self._rx_parsed = 0         # successfully decoded 802.11 frames
+        self._rx_beacons = 0        # of which beacons (FC 0x80)
+        self._rx_dropped = 0        # radiotap-malformed / bad-FCS / unparseable
+        self._channels_seen: set = set()
+
+    @property
+    def kernel_netdev(self) -> Optional[str]:
+        """The REAL Linux interface this backend captures on, resolved by USB identity (never a
+        collided app-internal label). The source of truth for logging/display."""
+        return self._netdev
+
+    def rx_stats(self) -> dict:
+        """Independent per-adapter receive counters, for proving this receiver is live on its own."""
+        return {"netdev": self._netdev, "vidpid": f"{self._vid:04x}:{self._pid:04x}",
+                "channel": self._channel, "channels_seen": sorted(self._channels_seen),
+                "raw": self._rx_raw, "parsed": self._rx_parsed,
+                "beacons": self._rx_beacons, "dropped": self._rx_dropped}
 
     @classmethod
     def from_usb_device(cls, dev: usb.core.Device, id_entry: DeviceID) -> "KernelMonitorDriver":
         netdev = netdev_for(dev.bus, dev.address)
         if netdev is None:
             raise BringUpError("discover", f"no kernel netdev for USB {dev.bus}:{dev.address}")
-        return cls(netdev)
+        return cls(netdev, vid=id_entry.vid, pid=id_entry.pid, bus=dev.bus, address=dev.address)
 
     def register_rx_callback(self, cb: Callable) -> None:
         self._rx_cb = cb
@@ -186,6 +221,9 @@ class KernelMonitorDriver(Driver):
             progress_cb(0.1, f"{self._netdev}: entering monitor mode (kernel driver)")
         await loop.run_in_executor(None, self._enter_monitor)
         self.mac_address = _read_mac(self._netdev)
+        logger.info("kernel-monitor: %04x:%04x (USB bus %d addr %d) -> %s (ifindex %s, driver %s)",
+                    self._vid, self._pid, self._bus, self._address, self._netdev,
+                    _ifindex(self._netdev), _driver_of(self._netdev))
         if progress_cb:
             progress_cb(0.6, "opening capture socket")
         self._sock = await loop.run_in_executor(None, self._open_socket)
@@ -219,6 +257,7 @@ class KernelMonitorDriver(Driver):
     def _tune(self, channel: int) -> None:
         # Set via BOTH iw (nl80211; 8814au) and iwconfig (WEXT; 88XXau) -- each kernel driver
         # honours its own; the other path is a harmless no-op.
+        self._channels_seen.add(channel)
         _run_ok("iw", "dev", self._netdev, "set", "channel", str(channel))
         _run_ok("iwconfig", self._netdev, "channel", str(channel))
 
@@ -230,15 +269,23 @@ class KernelMonitorDriver(Driver):
             buf = s.recv(4096)
         except socket.timeout:
             return None
+        self._rx_raw += 1
         res = radiotap_strip(buf)
         if res is None:
+            self._rx_dropped += 1
             return None
         frame, rssi = res
         if len(frame) == 10 and frame[0] == 0xD4:   # ACK control frame -> ACK tally (reader thread)
             self.record_ack(frame)
             return None
         pkt = WlanFrameParser.parse_80211_frame(frame, rssi)
-        return [pkt] if pkt is not None else None
+        if pkt is None:
+            self._rx_dropped += 1
+            return None
+        self._rx_parsed += 1
+        if frame[0] == 0x80:                        # 802.11 management beacon (FC type 0, subtype 8)
+            self._rx_beacons += 1
+        return [pkt]
 
     def _dispatch(self, pkts: list) -> None:
         cb = self._rx_cb

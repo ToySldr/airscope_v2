@@ -94,7 +94,9 @@ async def _auto(args) -> int:
             print(f"airscope: skip {dev.description}: bring-up failed")
             continue
         array.attach(iface)
-        print(f"airscope: up {dev.description} as wlan{i}")
+        netdev = getattr(iface.driver, "kernel_netdev", None)
+        where = f"on {netdev}" if netdev else f"(internal label wlan{i})"
+        print(f"airscope: up {dev.description} {where}")
     if not array.members:
         print("airscope: no card could be brought up")
         return 2
@@ -106,6 +108,13 @@ async def _auto(args) -> int:
         await _asyncio.sleep(args.scan_secs)
         aps = array.get_access_points()
         print(f"airscope: {len(aps)} APs in range")
+        for member in array.members:
+            rx_stats = getattr(member.driver, "rx_stats", None)
+            if rx_stats is not None:
+                s = rx_stats()
+                print(f"airscope: rx {s['netdev']} ({s['vidpid']}): raw={s['raw']} "
+                      f"parsed={s['parsed']} beacons={s['beacons']} dropped={s['dropped']} "
+                      f"channels={s['channels_seen']}")
 
         if args.list:
             for ap in sorted(aps, key=lambda a: a.bssid):
