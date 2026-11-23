@@ -234,12 +234,8 @@ def _install_cmd(*, tmp_rule: str | None, key: str, tmp_blacklist: str | None,
     if tmp_blacklist:
         steps.append(f"install -m 0644 {q(tmp_blacklist)} {q(blacklist_path(key))}")
     steps.append("udevadm control --reload-rules")
-    if modules:
-        # Best-effort: frees the warm card now and stops an already-resident module re-grabbing the
-        # device on replug. Fails harmlessly if another card holds the module. The blacklist still
-        # keeps it from *loading* on a future cold boot.
-        mods = " ".join(q(m) for m in modules)
-        steps.append(f"(modprobe -r {mods} 2>/dev/null || true)")
+    # SAFETY: Do not unload shared kernel drivers during setup.
+    # Existing bound adapters require a separate, device-specific handover.
     if group and node:
         # Ignore failures in the ch* commands in case the device re-enumerated to a different node.
         steps += [f"(chgrp {q(group)} {q(node)} || true)", f"(chmod 0660 {q(node)} || true)"]
