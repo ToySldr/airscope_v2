@@ -70,6 +70,14 @@ async def _auto(args) -> int:
         print("airscope: no supported USB adapters found (see docs/SUPPORTED-HARDWARE.md)")
         return 2
 
+    if args.adapter:
+        want = args.adapter.strip().lower().replace("0x", "")
+        devs = [d for d in devs if f"{d.vid:04x}:{d.pid:04x}" == want]
+        if not devs:
+            print(f"airscope: no present adapter matches --adapter {args.adapter}")
+            return 2
+        print(f"airscope: --adapter {args.adapter}: {devs[0].description} only")
+
     array = WlanArray()
     for i, dev in enumerate(devs):
         iface = wlan_iface(dev, name=f"wlan{i}")
@@ -352,6 +360,9 @@ def main() -> None:
                         help="With --auto: comma-separated BSSIDs or SSID substrings to attack")
     parser.add_argument("--scan-secs", type=float, default=30.0,
                         help="With --auto: seconds to scan before attacking (default 30)")
+    parser.add_argument("--adapter", default="",
+                        help="With --auto: bring up ONLY the adapter with this VID:PID "
+                             "(e.g. 0bda:8813), for isolated single-adapter tests")
     parser.add_argument("--wps-timeout", type=float, default=300.0)
     parser.add_argument("--pmkid-timeout", type=float, default=120.0)
     parser.add_argument("--hs-timeout", type=float, default=300.0)
