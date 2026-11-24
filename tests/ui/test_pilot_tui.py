@@ -317,7 +317,9 @@ async def test_scanner_v_opens_vault_and_lists_captures(tmp_path, monkeypatch):
         assert isinstance(view, VaultView)
         table = view.query_one("#vault-aps", DataTable)
         assert table.row_count == 1
-        assert str(table.get_row_at(0)[1]) == "HomeNet"
+        # Assert the ESSID is present without pinning a column index -- the Vault table's column
+        # order has shifted across versions, and this test should not couple to that layout.
+        assert "HomeNet" in " ".join(str(c) for c in table.get_row_at(0))
 
 
 # 10. clean shutdown: close adapters, remove only our rules, no driver detach -
