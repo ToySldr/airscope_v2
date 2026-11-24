@@ -229,7 +229,7 @@ def _resolve_captures_dir() -> Path:
     existing captures instead of silently returning an empty index.
     """
     configured = Path(Config.captures_dir)
-    if configured.is_dir():
+    if configured.is_absolute() or configured.is_dir():
         return configured
     # Resolve relative to known project roots.
     candidates: list[Path] = []
@@ -237,13 +237,12 @@ def _resolve_captures_dir() -> Path:
         for base in (Path.home(), Path.cwd()):
             candidates.append(base / configured)
             candidates.append(base / "Projects" / "wifi-collector" / str(configured))
-    # Absolute but missing — try sibling dirs.
     candidates.append(Path.home() / "Projects" / "wifi-collector" / "captures")
     for c in candidates:
         if c.is_dir():
             logger.debug("capture_history: captures_dir resolved to %s (fallback)", c)
             return c
-    # Nothing found — return the configured path so callers see it didn't exist.
+    # Nothing found - return the configured path so callers see it didn't exist.
     return configured
 
 
@@ -275,7 +274,7 @@ def load_capture_index() -> Dict[str, List[PersistedCapture]]:
     root = _resolve_captures_dir()
     if not root.is_dir():
         logger.warning(
-            "capture_history: captures directory %r does not exist — "
+            "capture_history: captures directory %r does not exist - "
             "no saved captures will be shown. Check airscope config.", str(root))
         return {}
     # Use rglob so captures stored by v14.py in per-AP subdirectories

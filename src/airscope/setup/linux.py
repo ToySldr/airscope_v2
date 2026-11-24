@@ -350,7 +350,7 @@ def release_all() -> list[SetupResult]:
     # Collect every module name from all installed airscope confs *before*
     # we delete them, so we can reload the kernel drivers after removal.
     # Without this step the USB adapters stay invisible until a physical
-    # replug or reboot — release_all removed the blacklist but never told
+    # replug or reboot - release_all removed the blacklist but never told
     # the kernel to load the driver back into memory.
     modules_to_reload: list[str] = []
     seen_modules: set[str] = set()

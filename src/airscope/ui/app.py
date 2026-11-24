@@ -245,7 +245,7 @@ class AirscopeApp(App):
         self.push_screen(PreferencesModal())
 
     def on_key(self, event: events.Key) -> None:
-        """Direct key handler — bypasses Textual binding dispatch.
+        """Direct key handler - bypasses Textual binding dispatch.
 
         The binding system (Screen BINDINGS) was not reliably dispatching
         'q' → action_quit on the Pi (Textual 8.2.8). This handler catches
@@ -273,7 +273,7 @@ class AirscopeApp(App):
 
         Every cleanup step is wrapped in timeouts so that a hung adapter close
         or a slow modprobe cycle can never prevent self.exit() from being
-        called.  self.exit() is in a finally block — it ALWAYS runs.
+        called.  self.exit() is in a finally block - it ALWAYS runs.
         """
         if self._quitting:
             logger.info("action_quit: already quitting, ignoring duplicate call")
@@ -321,7 +321,7 @@ class AirscopeApp(App):
 #
 # Textual's _on_exit_app is an INTERNAL method that does NOT call user-defined
 # on_exit_app overrides. So a plain ``async def on_exit_app`` in AirscopeApp was
-# dead code — it never fired when airscope exited via Ctrl+C, SIGTERM, or any
+# dead code - it never fired when airscope exited via Ctrl+C, SIGTERM, or any
 # path other than the 'q' keybinding.
 #
 # Instead we register a synchronous atexit handler + signal handlers that call
@@ -380,7 +380,7 @@ def _register_cleanup() -> None:
     Ctrl+C is bound to ``action_help_quit`` which shows a notification telling the
     user to press 'q'. Calling ``sys.exit(0)`` from our own SIGINT handler fires
     *during* Textual's event-loop processing and raises SystemExit mid-message-pump,
-    corrupting the queue so that pressing 'q' afterward does nothing — exactly the
+    corrupting the queue so that pressing 'q' afterward does nothing - exactly the
     "can't exit airscope" symptom reported in production.
 
     Instead: let Textual handle Ctrl+C via its own key binding → user presses 'q'
@@ -398,7 +398,7 @@ def _register_cleanup() -> None:
     def _handle_termination(signum, frame):
         """Run cleanup for non-interactive signals (SIGTERM/SIGHUP).
 
-        Does NOT call sys.exit — Textual's event loop must remain in control so that
+        Does NOT call sys.exit - Textual's event loop must remain in control so that
         graceful shutdown via action_quit can complete normally.
         """
         _restore_wireless_interfaces()
