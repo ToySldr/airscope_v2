@@ -192,6 +192,85 @@ def test_reader_drops_when_loop_backlogged():
 
 
 @pytest.mark.asyncio
+async def test_reader_sheds_low_value_but_keeps_priority_when_backlogged(monkeypatch):
+    # Under backlog pressure (SHED_BACKLOG forced to 0 so every batch is "over"), a classifier lets
+    # the reader drop sheddable buffers while ALWAYS forwarding priority ones -- so an overloaded
+    # capture never loses the frame that matters (e.g. an EAPOL handshake).
+    monkeypatch.setattr(rx_reader, "MAX_BATCH_SIZE", 6)
+    monkeypatch.setattr(rx_reader, "MAX_BATCH_WAIT", 999)
+    monkeypatch.setattr(rx_reader, "SHED_BACKLOG", 0)
+    loop = asyncio.get_running_loop()
+    seq = [b"keep1", b"drop", b"drop", b"keep2", b"drop", b"keep3"]
+    event = asyncio.Event()
+    dispatched = []
+
+    def on_dispatch(buf):
+        dispatched.append(buf)
+        if len(dispatched) >= 3:
+            event.set()
+
+    def read_once():
+        return seq.pop(0) if seq else None
+
+    keep = lambda b: b.startswith(b"keep")
+    r = RxReaderThread(loop, read_once, on_dispatch, name="shed", classify=keep)
+    r.start()
+    try:
+        await asyncio.wait_for(event.wait(), timeout=1.0)
+        assert dispatched == [b"keep1", b"keep2", b"keep3"]
+        assert r._shed == 3 and r._dropped == 0
+    finally:
+        await r.stop()
+
+
+@pytest.mark.asyncio
+async def test_reader_without_classifier_never_sheds(monkeypatch):
+    # With no classifier, the reader keeps EVERY buffer even while nominally backlogged -- shedding is
+    # opt-in, so the userspace USB drivers (which pass no classifier) are unchanged.
+    monkeypatch.setattr(rx_reader, "MAX_BATCH_SIZE", 4)
+    monkeypatch.setattr(rx_reader, "MAX_BATCH_WAIT", 999)
+    monkeypatch.setattr(rx_reader, "SHED_BACKLOG", 0)
+    loop = asyncio.get_running_loop()
+    seq = [b"a", b"b", b"c", b"d"]
+    event = asyncio.Event()
+    dispatched = []
+
+    def on_dispatch(buf):
+        dispatched.append(buf)
+        if len(dispatched) >= 4:
+            event.set()
+
+    def read_once():
+        return seq.pop(0) if seq else None
+
+    r = RxReaderThread(loop, read_once, on_dispatch, name="noclassify")  # classify=None
+    r.start()
+    try:
+        await asyncio.wait_for(event.wait(), timeout=1.0)
+        assert dispatched == [b"a", b"b", b"c", b"d"]
+        assert r._shed == 0
+    finally:
+        await r.stop()
+
+
+def test_keep_frame_sheds_only_beacons_and_probes():
+    # The kernel-monitor classifier keeps any buffer whose parsed frames are NOT all high-volume
+    # beacons/probes; EAPOL/data/mgmt are must-keep. A mixed buffer is kept if ANY frame matters.
+    from types import SimpleNamespace
+
+    from airscope.chips.kernel_capture import KernelMonitorDriver
+
+    keep = KernelMonitorDriver._keep_frame
+    assert keep([SimpleNamespace(type="beacon")]) is False
+    assert keep([SimpleNamespace(type="probe_req")]) is False
+    assert keep([SimpleNamespace(type="eapol")]) is True
+    assert keep([SimpleNamespace(type="data")]) is True
+    assert keep([SimpleNamespace(type="deauth")]) is True
+    assert keep([SimpleNamespace(type="mgmt_11")]) is True
+    assert keep([SimpleNamespace(type="beacon"), SimpleNamespace(type="eapol")]) is True
+
+
+@pytest.mark.asyncio
 async def test_reader_skips_falsy_buffers(monkeypatch):
     monkeypatch.setattr(rx_reader, "MAX_BATCH_SIZE", 1)
     loop = asyncio.get_running_loop()
