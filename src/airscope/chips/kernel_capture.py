@@ -38,6 +38,11 @@ _SYS_USB = Path("/sys/bus/usb/devices")
 _CHANNELS_2G = list(range(1, 15))
 _CHANNELS_5G = [36, 40, 44, 48, 149, 153, 157, 161, 165]
 
+# High-volume, low-value frame types shed first when the RX consumer falls behind.
+# The scanner re-learns these constantly; everything else (EAPOL/handshake, data, auth,
+# assoc, deauth, other mgmt) is capture-critical and always kept.
+_SHEDDABLE_TYPES = frozenset({"beacon", "probe_req", "probe_resp"})
+
 
 # --------------------------------------------------------------------------- #
 # radiotap (pure -- unit-tested; no I/O)                                       #
@@ -230,7 +235,8 @@ class KernelMonitorDriver(Driver):
         await self.set_channel(_CHANNELS_2G[0])   # cold default, like the userspace drivers
         self._reader = RxReaderThread(
             loop, self._read_once, self._dispatch, name=f"kernelmon-{self._netdev}-rx",
-            on_fatal=lambda e: self._on_lost and self._on_lost(e))
+            on_fatal=lambda e: self._on_lost and self._on_lost(e),
+            classify=self._keep_frame)
         self._reader.start()
         if progress_cb:
             progress_cb(1.0, f"{self._netdev}: monitor capture active")
@@ -294,6 +300,15 @@ class KernelMonitorDriver(Driver):
         for pkt in pkts:
             cb(pkt)
 
+    @staticmethod
+    def _keep_frame(pkts: list) -> bool:
+        """RX load-shed priority: keep a buffer unless every parsed frame in it is a
+        high-volume beacon/probe. EAPOL/handshake/data/auth/assoc/deauth are never shed."""
+        for pkt in pkts:
+            if getattr(pkt, "type", "") not in _SHEDDABLE_TYPES:
+                return True
+        return False
+
     async def close(self) -> None:
         loop = asyncio.get_running_loop()
         if self._reader is not None:
@@ -307,9 +322,24 @@ class KernelMonitorDriver(Driver):
         await loop.run_in_executor(None, self._restore)   # restore managed; never detached
 
     def _restore(self) -> None:
-        _run_ok("ip", "link", "set", "dev", self._netdev, "down")
-        _run_ok("iw", "dev", self._netdev, "set", "type", self._orig_type or "managed")
-        _run_ok("ip", "link", "set", "dev", self._netdev, "up")
+        dev = self._netdev
+        want = self._orig_type or "managed"
+        _run_ok("ip", "link", "set", "dev", dev, "down")
+        _run_ok("iw", "dev", dev, "set", "type", want)
+        _run_ok("ip", "link", "set", "dev", dev, "up")
+        # Some vendor drivers ignore the first mode change; verify and retry once so the
+        # card is never left stranded in monitor mode after AirScope exits.
+        if (_iface_type(dev) or "") == "monitor":
+            logger.warning("kernel-monitor: %s still in monitor after restore; retrying", dev)
+            _run_ok("ip", "link", "set", "dev", dev, "down")
+            _run_ok("iw", "dev", dev, "set", "type", "managed")
+            _run_ok("ip", "link", "set", "dev", dev, "up")
+        # Hand the capture card back to NetworkManager so it is usable as a normal
+        # Wi-Fi client again on exit. Best-effort and reversible (a runtime override of
+        # any 'unmanaged' config, undone by an NM reload); a no-op where nmcli is absent.
+        if _run_ok("nmcli", "device", "set", dev, "managed", "yes"):
+            logger.info("kernel-monitor: %s returned to NetworkManager (usable as client)", dev)
+            _run_ok("nmcli", "-w", "5", "device", "connect", dev)
 
     # ---- TX / ACK: monitor-socket inject; the monitor vif already admits ACKs ----
     async def _inject_frame(self, frame_bytes: bytes) -> bool:
