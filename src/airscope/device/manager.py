@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Callable, List, NamedTuple, NoReturn, Optional
 
 import libusb_package
 import usb.core
+import usb.util
 
 from airscope.errors import BringUpError, BringUpPermissionsError, AirscopeFatalError, is_device_gone
 from airscope.models.device_id import DeviceID
@@ -121,6 +122,14 @@ def _winner_dir(fam: DkmsFamily) -> str:
     if fam.mainline and os.environ.get(fam.env or "", "").strip().lower() == "mainline":
         return fam.mainline
     return fam.default
+
+
+def multicore_enabled() -> bool:
+    """Whether to drive each userspace-PyUSB card in its own worker process (true-parallel parse
+    past the GIL). Off by default; opt in with ``AIRSCOPE_MULTICORE`` (or the ``--multicore`` flag,
+    which sets it). The kernel-monitor backend is excluded -- its RX is already parsed off the main
+    core in the kernel, so a worker process would add a hop for no gain."""
+    return os.environ.get("AIRSCOPE_MULTICORE", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 @functools.cache
@@ -319,6 +328,25 @@ def wlan_iface(device_id: DeviceID, name: str = "wlan0") -> Optional[WlanInterfa
     if got is None:
         return None
     driver_cls, _key = got
+    if multicore_enabled() and _key != _KERNEL_BACKEND_KEY:
+        # Multi-core: the card is driven in a worker PROCESS. The worker opens the USB device
+        # itself (by vid/pid/bus/address), so the main process hands off only that address and
+        # keeps no claimed handle. WlanInterface never reads .dev, so dev=None is safe here.
+        from airscope.device.mp.proxy import RemoteDriverProxy
+        bus, address = dev.bus, dev.address
+        usb.util.dispose_resources(dev)
+        inst = replace(device_id, bus=bus, address=address)
+        try:
+            proxy = RemoteDriverProxy.for_device(driver_cls, inst)
+        except Exception as e:
+            logger.debug("wlan_iface: multicore proxy for %04x:%04x (%s): %s",
+                         device_id.vid, device_id.pid, driver_cls.__name__, e)
+            return None
+        return WlanInterface(proxy, name, device_id.description,
+                             vid=device_id.vid, pid=device_id.pid, dev=None,
+                             chipset=device_id.chipset, vendor=device_id.vendor,
+                             product_name=device_id.product_name,
+                             bus=bus, address=address)
     try:
         driver = driver_cls.from_usb_device(dev, device_id)
     except Exception as e:

@@ -391,7 +391,13 @@ def main() -> None:
                         help="With --web: fake a wandering scan (no hardware needed)")
     parser.add_argument("--doctor", action="store_true",
                         help="Run pre-flight check and exit")
+    parser.add_argument("--multicore", action="store_true",
+                        help="EXPERIMENTAL: drive each userspace-PyUSB card in its own worker "
+                             "process (parallel parse past the GIL). Same as AIRSCOPE_MULTICORE=1.")
     args = parser.parse_args()
+
+    if args.multicore:
+        os.environ["AIRSCOPE_MULTICORE"] = "1"   # read by device.manager.multicore_enabled()
 
     if args.doctor:
         import sys as _sys
