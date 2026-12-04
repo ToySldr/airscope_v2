@@ -8,7 +8,7 @@ from airscope.persist.config import Config, ConfigError
 _DEFAULTS = {n: getattr(Config, n)
              for n in (
                  "theme", "scanner_sort", "scanner_sort_reverse", "scanner_sort_delay",
-                 "silenced_bssids", "log_level", "captures_dir", "save_pcap")}
+                 "silenced_bssids", "log_level", "captures_dir", "save_pcap", "ascii_bars")}
 
 
 @pytest.fixture(autouse=True)
@@ -138,3 +138,22 @@ def test_scanner_sort_delay_save_load_roundtrip(config_path):
     Config.scanner_sort_delay = 1.0
     Config.load()
     assert Config.scanner_sort_delay == 5.0
+
+
+def test_ascii_bars_default_is_false():
+    assert Config.ascii_bars is False
+
+
+def test_ascii_bars_save_load_roundtrip(config_path):
+    Config.ascii_bars = True
+    Config.save()
+    assert "ascii_bars = true" in config_path.read_text("utf-8")
+    Config.ascii_bars = False
+    Config.load()
+    assert Config.ascii_bars is True
+
+
+def test_ascii_bars_absent_key_keeps_default(config_path):
+    config_path.write_text('theme = "nord"\n')
+    Config.load()
+    assert Config.ascii_bars is False

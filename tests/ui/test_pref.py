@@ -2,7 +2,7 @@
 and Consolidate has moved out of Prefs into the Vault screen."""
 import pytest
 from textual.app import App
-from textual.widgets import Button
+from textual.widgets import Button, Checkbox
 
 from airscope.persist.config import Config, ConfigError
 from airscope.persist.vault import Vault
@@ -48,3 +48,20 @@ async def test_prefs_no_longer_hosts_consolidate(tmp_path):
         app.push_screen(PreferencesModal())
         await pilot.pause(0)
         assert len(app.screen.query("#consolidate")) == 0
+
+
+@pytest.mark.asyncio
+async def test_ascii_bars_checkbox_saves_to_config(monkeypatch):
+    """Toggling the ASCII-meters checkbox and pressing Save writes Config.ascii_bars."""
+    monkeypatch.setattr(Config, "save", staticmethod(lambda: None))  # no disk write
+    monkeypatch.setattr(Config, "ascii_bars", False)
+    app = _Host()
+    async with app.run_test() as pilot:
+        app.push_screen(PreferencesModal())
+        await pilot.pause(0)
+        box = app.screen.query_one("#ascii_bars", Checkbox)
+        assert box.value is False                 # seeded from Config default
+        box.value = True
+        app.screen.query_one("#save", Button).press()
+        await pilot.pause(0)
+        assert Config.ascii_bars is True

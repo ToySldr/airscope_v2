@@ -16,8 +16,7 @@ from typing import Optional
 
 from rich.text import Text
 
-# 0/8 .. 8/8 of a cell, filled from the left.
-_EIGHTHS = " ▏▎▍▌▋▊▉█"
+from airscope.ui.bar_glyphs import eighths_ramp, fill_block, track_block
 
 # One beacon per 102.4 ms TBTT: the rate at which an AP is fully heard.
 FULL_SCALE_RATE = 9.77
@@ -42,10 +41,14 @@ def render_signal_bar(
     plus a red ╳. ``pulse`` is kept for API compat and ignored.
     """
     bar = Text(no_wrap=True)
+    # Glyphs resolve at call time: Unicode blocks, or an ASCII fallback (a filled
+    # '#' vs an unfilled '-' track) when Config.ascii_bars is on.
+    fill = fill_block()
+    track = track_block()
 
     if rate is None:
         for _ in range(width):
-            bar.append("█", style=_TRACK)
+            bar.append(track, style=_TRACK)
         return bar
 
     if rate <= 0.05:
@@ -53,7 +56,7 @@ def render_signal_bar(
         bar.append("X", style=f"bold {_DEAD}")
         bar.append(" ")
         for _ in range(max(0, width - 2)):
-            bar.append("\u2588", style=_TRACK)
+            bar.append(track, style=_TRACK)
         return bar
 
     filled = min(1.0, rate / full_scale) * width
@@ -62,12 +65,13 @@ def render_signal_bar(
     if eighths == 8:
         full, eighths = full + 1, 0
 
+    eighths_glyphs = eighths_ramp()
     for i in range(width):
         if i < full:
-            bar.append("█", style=_FILL)
+            bar.append(fill, style=_FILL)
         elif i == full and eighths:
             # Partial tip: bright fill on the left eighths, dim track behind.
-            bar.append(_EIGHTHS[eighths], style=f"{_FILL} on {_TRACK}")
+            bar.append(eighths_glyphs[eighths], style=f"{_FILL} on {_TRACK}")
         else:
-            bar.append("█", style=_TRACK)
+            bar.append(track, style=_TRACK)
     return bar

@@ -23,6 +23,7 @@ class Config:
     scanner_sort: str = "signal"
     scanner_sort_reverse: bool = True
     scanner_sort_delay: float = 2.0
+    ascii_bars: bool = False  # ASCII meter fallback for terminals lacking block glyphs
     silenced_bssids: list[str] = []
 
     @classmethod
@@ -68,6 +69,7 @@ class Config:
         cls.log_level = data.get("log_level", cls.log_level)
         cls.scanner_sort = data.get("scanner_sort", cls.scanner_sort)
         cls.scanner_sort_reverse = data.get("scanner_sort_reverse", cls.scanner_sort_reverse)
+        cls.ascii_bars = bool(data.get("ascii_bars", cls.ascii_bars))
         raw_delay = data.get("scanner_sort_delay", cls.scanner_sort_delay)
         try:
             cls.scanner_sort_delay = float(raw_delay)
@@ -87,6 +89,7 @@ class Config:
             f"scanner_sort = {_fmt(cls.scanner_sort)}\n"
             f"scanner_sort_reverse = {_fmt(cls.scanner_sort_reverse)}\n"
             f"scanner_sort_delay = {_fmt(cls.scanner_sort_delay)}\n"
+            f"ascii_bars = {_fmt(cls.ascii_bars)}\n"
             f"silenced_bssids = {_fmt(cls.silenced_bssids)}\n"
         )
         try:

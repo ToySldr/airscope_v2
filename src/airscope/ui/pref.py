@@ -137,6 +137,8 @@ class PreferencesModal(ModalScreen):
             yield CapturesDirSetting()
             yield WordlistSetting()  # airscope-global-dictionary-setting
             yield Checkbox("Save .pcap handshakes", value=Config.save_pcap, id="save_pcap")
+            yield Checkbox("ASCII meter bars (for terminals without block glyphs)",
+                           value=Config.ascii_bars, id="ascii_bars")
             yield SaveFooter()
 
     def on_mount(self) -> None:
@@ -169,6 +171,7 @@ class PreferencesModal(ModalScreen):
         Config.captures_dir = self.query_one("#captures_dir", Input).value
         self.app.vault.refresh()
         Config.save_pcap = self.query_one("#save_pcap", Checkbox).value
+        Config.ascii_bars = self.query_one("#ascii_bars", Checkbox).value
         Config.scanner_sort_delay = float(self.query_one("#sort_delay", Select).value)
         self._save_and_dismiss()
 
