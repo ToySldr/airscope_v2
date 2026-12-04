@@ -1080,7 +1080,7 @@ class FocusViewV2(Screen):
     def _finish_eviltwin(self, camp) -> None:
         """Reap a finished EvilTwin: a recovered PSK, a captured handshake, or a plain stop."""
         if camp.password:
-            ap = camp.target
+            ap = camp.ap                        # EvilTwinCampaign stores the target AP as .ap
             name = escape(ap.ssid or ap.bssid)
             self._log(treelog.branch(
                 f"[black bold on green] Password for {name}: "

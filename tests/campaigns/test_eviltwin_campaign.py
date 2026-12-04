@@ -16,7 +16,7 @@ from airscope.campaigns.eviltwin import (
 from airscope.campaigns.eviltwin.campaign import _CandidateFeed
 from airscope.crack.external import iter_candidates
 from airscope.crack.wpa_psk import mic_for
-from airscope.dot11.ap import eapol_m1
+from airscope.dot11.ap import eapol_m1, eapol_m3, eapol_m3_payload
 from airscope.dot11.eapol import data_header, eapol_key, LLC_SNAP_EAPOL
 from airscope.dot11.ie import ssid_ie, rates_ie, ds_param_ie, GENERIC_RSN_IE
 from airscope.dot11.parser import WlanFrameParser
@@ -346,6 +346,12 @@ async def test_online_mic_match_recovers_and_saves_eviltwin_psk(monkeypatch):
     assert recovered == [_PASSWORD]                     # the UI toast callback fired
     assert camp._checked_m2 == 1
     assert any(_is_m3(f) for f in twin.sent)            # the 4-way closed with a real M3
+    # ...and that M3 carries the CORRECT AP-side MIC, derived from the recovered PSK through the
+    # same oracle (mic_for) with ptk()'s arguments in the right slots: a scrambled derivation still
+    # emits a msg_num==3 frame, but with a MIC no real client would accept, so this pins the fix.
+    expected_mic = mic_for(_PASSWORD, _SSID, _TWIN_B, _CLIENT_B, _ANONCE, _SNONCE,
+                           eapol_m3_payload(_ANONCE))
+    assert eapol_m3(_TWIN_B, _CLIENT_B, _ANONCE, expected_mic) in twin.sent
 
 
 def test_online_miss_disconnects_and_reports_exhausted():
@@ -357,6 +363,21 @@ def test_online_miss_disconnects_and_reports_exhausted():
     assert camp.password is None
     assert twin.sent                                  # a disassociate went to the client
     assert camp._candidates.done                       # the single pass is spent (not retried)
+
+
+def test_finish_eviltwin_reaper_reads_campaign_ap_not_target():
+    """Regression: the UI reaper that logs a recovered PSK reads the target AP off the campaign,
+    which stores it as .ap (via the base Campaign), never .target. A successful crack used to crash
+    here with AttributeError('target') -- and only a successful crack reaches it, so rockyou (never
+    a hit) hid the bug while a custom wordlist containing the real PSK triggered it."""
+    from airscope.ui.screens.focus_v2.screen import FocusViewV2
+    array, twin, punt = _FakeArray(), _FakeIface(), _FakeIface()
+    camp = EvilTwinCampaign(array, _target(), _input(twin, punt, bssid=_TWIN))
+    camp.password = _PASSWORD
+    logged: list[str] = []
+    FocusViewV2._finish_eviltwin(SimpleNamespace(_log=logged.append), camp)
+    assert any(_PASSWORD in line for line in logged)    # the green "Password for ..." banner fired
+    assert any(_SSID in line for line in logged)        # named by the target AP's SSID
 
 
 async def test_loop_runs_then_tears_down_cleanly():
