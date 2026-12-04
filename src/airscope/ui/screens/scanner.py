@@ -297,7 +297,8 @@ class ScannerView(Screen):
             table = _APScanTable(cursor_type="row", id="ap-table")
             widths = {
                 "signal": 12,
-                "ssid": 56,
+                "ssid": 36,          # content is capped at _SSID_CELL_MAX (32); 56 left a big
+                                     # right-aligned gap after SIG. 36 fits the cap + margin.
                 "channel": 6,
                 "encryption": 36,
                 "wps": 20,
