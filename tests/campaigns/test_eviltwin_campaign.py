@@ -4,6 +4,7 @@ MIC-checking the twin's M2 against a candidate feed (rockyou + vault seeds), sav
 EVILTWIN_PSK without any external cracker."""
 import asyncio
 import struct
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,7 @@ from airscope.dot11.eapol import data_header, eapol_key, LLC_SNAP_EAPOL
 from airscope.dot11.ie import ssid_ie, rates_ie, ds_param_ie, GENERIC_RSN_IE
 from airscope.dot11.parser import WlanFrameParser
 from airscope.dot11.packet import BeaconPacket
+from airscope.persist.save import SaveResult
 from airscope.wlan.sink import WlanSink
 
 _BSSID = "94:83:c4:8c:3f:78"
@@ -333,10 +335,11 @@ async def test_online_mic_match_recovers_and_saves_eviltwin_psk(monkeypatch):
     saved = []
     monkeypatch.setattr(camp_mod, "save_eviltwin_psk",
                         lambda ap, psk: saved.append((ap.bssid, ap.ssid, psk))
-                        or SimpleNamespace(what_captured="EvilTwin PSK"))
+                        or SaveResult(path=Path(f"/tmp/{ap.ssid}_eviltwin_psk.txt"), was_new=True))
     array, twin, punt = _FakeArray(), _FakeIface(), _FakeIface()
     _seed_single_handshake(array, _TWIN)
-    camp = EvilTwinCampaign(array, _target(), _input(twin, punt, bssid=_TWIN))
+    logs: list[str] = []
+    camp = EvilTwinCampaign(array, _target(), _input(twin, punt, bssid=_TWIN), log=logs.append)
     camp._candidates = _fed("wrong1", "wrong2", _PASSWORD)
     recovered = []
     camp.on_recovered = recovered.append
@@ -345,6 +348,10 @@ async def test_online_mic_match_recovers_and_saves_eviltwin_psk(monkeypatch):
     assert saved == [(_BSSID, _SSID, _PASSWORD)]        # PRK lands as EVILTWIN_PSK
     assert recovered == [_PASSWORD]                     # the UI toast callback fired
     assert camp._checked_m2 == 1
+    # _recovered must summarize from the REAL SaveResult (path + was_new); it used to read a phantom
+    # .what_captured and crash the campaign right after saving. The mock returns a real SaveResult so
+    # that shape mismatch cannot hide behind a lenient fake again.
+    assert any("Password found" in m and "_eviltwin_psk.txt" in m for m in logs)
     assert any(_is_m3(f) for f in twin.sent)            # the 4-way closed with a real M3
     # ...and that M3 carries the CORRECT AP-side MIC, derived from the recovered PSK through the
     # same oracle (mic_for) with ptk()'s arguments in the right slots: a scrambled derivation still

@@ -295,7 +295,13 @@ class EvilTwinCampaign(Campaign):
         self.password = password
         self.captured = True
         result = save_eviltwin_psk(self.ap, password)
-        summary = result.what_captured if result is not None else f"EvilTwin PSK for {ap.ssid}"
+        # Summarize from the real SaveResult shape (path + was_new), matching _save_line and the
+        # scanner. (This read result.what_captured, an attribute SaveResult has never had, so a
+        # recovered PSK crashed the campaign right after saving.)
+        if result is not None:
+            summary = f"{'saved' if result.was_new else 'exists'}: {result.path.name}"
+        else:
+            summary = f"EvilTwin PSK for {ap.ssid}"
         self.log(f"[bold green]✓ Password found: {password!r}[/bold green] "
                  f"[dim]({summary})[/dim]")
         if self.on_recovered is not None:
