@@ -56,13 +56,13 @@ def test_every_command_and_event_is_picklable():
     msgs = [
         ipc.Connect(cid=1), ipc.SetChannel(cid=2, channel=6, scan=True), ipc.Close(cid=3),
         ipc.CheckTxCapability(cid=4), ipc.InjectFrame(cid=5, frame_bytes=b"\x00\x01"),
-        ipc.InjectFrameSlowRetry(cid=6, frame_bytes=b"\xaa", retries=3, gap_s=0.1),
+        ipc.InjectFrameSlowRetry(cid=6, frame_bytes=b"\xaa", timeout=0.1, max_resends=3),
         ipc.EnableRxAcks(cid=7), ipc.DisableRxAcks(cid=8),
         ipc.EnterActiveMonitor(cid=9, mac=b"\x00" * 6, bssid=b"\x11" * 6),
-        ipc.ExitActiveMonitor(cid=10), ipc.AcksSeen(cid=11, mac=b"\x22" * 6),
+        ipc.ExitActiveMonitor(cid=10),
         ipc.Shutdown(cid=12),
         ipc.Reply(cid=1, ok=True, value=True), ipc.Reply(cid=2, ok=False, error="boom"),
-        ipc.TxObserved(frame_bytes=b"\xde\xad"), ipc.DeviceLost(error="USBError(110)"),
+        ipc.AckObserved(mac=b"\x22" * 6), ipc.DeviceLost(error="USBError(110)"),
         ipc.Progress(cid=1, percentage=50.0, message="bringing up"),
     ]
     for m in msgs:

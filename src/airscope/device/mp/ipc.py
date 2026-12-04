@@ -59,10 +59,13 @@ class InjectFrame:
 
 @dataclass(frozen=True)
 class InjectFrameSlowRetry:
+    """Runs the whole ACK-watched resend loop inside the worker (one IPC hop, not one per
+    resend), so the tight RX-tap round-trip stays next to the card. Mirrors the base
+    ``Driver.inject_frame_slow_retry(frame_bytes, timeout, max_resends)``."""
     cid: int
     frame_bytes: bytes
-    retries: int
-    gap_s: float
+    timeout: Optional[float] = None
+    max_resends: int = 0
 
 
 @dataclass(frozen=True)
@@ -88,12 +91,6 @@ class ExitActiveMonitor:
 
 
 @dataclass(frozen=True)
-class AcksSeen:
-    cid: int
-    mac: Optional[bytes]
-
-
-@dataclass(frozen=True)
 class Shutdown:
     """Terminate the worker loop. No reply; the worker closes the card and exits."""
     cid: int
@@ -101,7 +98,7 @@ class Shutdown:
 
 Command = Union[
     Connect, SetChannel, Close, CheckTxCapability, InjectFrame, InjectFrameSlowRetry,
-    EnableRxAcks, DisableRxAcks, EnterActiveMonitor, ExitActiveMonitor, AcksSeen, Shutdown,
+    EnableRxAcks, DisableRxAcks, EnterActiveMonitor, ExitActiveMonitor, Shutdown,
 ]
 
 # ---------------------------------------------------------------------------
@@ -127,9 +124,11 @@ class RxPacket:
 
 
 @dataclass(frozen=True)
-class TxObserved:
-    """A frame the card transmitted (injection/ACK), mirrored to the main sink's TX stats."""
-    frame_bytes: bytes
+class AckObserved:
+    """The worker's driver tallied a link-ACK to ``mac`` (an armed TX source). The proxy keeps a
+    local per-mac counter from this stream so the synchronous ``acks_seen()`` the WPS campaign
+    polls never has to block on a cross-process round-trip. Reset when RX-acks are re-armed."""
+    mac: bytes
 
 
 @dataclass(frozen=True)
@@ -146,4 +145,4 @@ class Progress:
     message: str
 
 
-Event = Union[Reply, RxPacket, TxObserved, DeviceLost, Progress]
+Event = Union[Reply, RxPacket, AckObserved, DeviceLost, Progress]
