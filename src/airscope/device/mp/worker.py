@@ -114,7 +114,15 @@ async def _call(cmd: ipc.Command, driver: Driver, evt_q):
     if isinstance(cmd, ipc.Connect):
         def progress(pct: float, msg: str) -> None:
             _safe_put(evt_q, ipc.Progress(cid=cmd.cid, percentage=pct, message=msg))
-        return await driver.connect(progress_cb=progress)
+        ok = await driver.connect(progress_cb=progress)
+        # Bundle the post-connect state the proxy mirrors (the card's MAC is read during
+        # bring-up and attributes don't cross on their own) into the single Connect reply.
+        return {
+            "ok": ok,
+            "mac_address": driver.mac_address,
+            "product_name": getattr(driver, "product_name", None),
+            "is_warm": getattr(driver, "is_warm", False),
+        }
     if isinstance(cmd, ipc.SetChannel):
         return await driver.set_channel(cmd.channel, scan=cmd.scan)
     if isinstance(cmd, ipc.Close):
