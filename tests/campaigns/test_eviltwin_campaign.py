@@ -53,6 +53,7 @@ class _FakeIface:
         self.fake_mac_clears = 0
         self.deauths: list[tuple] = []
         self.broadcasts = 0
+        self.broadcast_counts: list[int] = []
         self.driver = _FakeDriver()
 
     async def send_no_wait(self, frame: bytes) -> bool:
@@ -81,6 +82,7 @@ class _FakeIface:
 
     async def deauth_broadcast(self, bssid: str, count: int) -> None:
         self.broadcasts += 1
+        self.broadcast_counts.append(count)
 
 
 class _FakeArray:
@@ -118,6 +120,11 @@ class _FakeArray:
 
     def unmark_evil_twin(self, bssid) -> None:
         self._twins.discard(bssid)
+
+    def select_iface(self, channel):
+        # Default: no distinct best-injector card. Tests that exercise the Step-1
+        # channel-card broadcast override this to return a specific interface.
+        return None
 
 
 def _target():
@@ -251,6 +258,42 @@ def test_capture_only_defaults_off_in_input():
     """Behaviour is unchanged unless capture_only is explicitly set."""
     assert EvilTwinInput(twin_iface=None, punt_iface=None, twin_channel=1,
                          twin_bssid=_TWIN).capture_only is False
+
+
+async def test_step1_deauth_also_fires_from_best_injector_when_punt_is_weak():
+    """Step 1 must not depend on the hand-picked punt card: when the array's best injector for the
+    channel is a different card, Step 1 broadcasts from BOTH (the fix for a weak AWUS1900 punt that
+    forced no reconnect in 120 s while the channel-parked card forced one at once)."""
+    array, twin, punt = _FakeArray(), _FakeIface(), _FakeIface()
+    best = _FakeIface()
+    array.select_iface = lambda channel: best          # best injector differs from the punt card
+    camp = EvilTwinCampaign(array, _target(), _input(twin, punt, bssid=_TWIN))
+    await camp._deauth_once(use_channel_card=True)
+    assert punt.broadcasts == 1                         # the hand-picked card still deauths
+    assert best.broadcasts == 1                         # AND the array's best injector also deauths
+    assert punt.broadcast_counts == [camp_mod._DEAUTH_BCAST_COUNT]   # bumped burst (was 8)
+    assert best.broadcast_counts == [camp_mod._DEAUTH_BCAST_COUNT]
+
+
+async def test_step1_deauth_no_double_when_punt_is_the_best_injector():
+    """When the punt card already is the channel's best injector, Step 1 does not broadcast twice."""
+    array, twin, punt = _FakeArray(), _FakeIface(), _FakeIface()
+    array.select_iface = lambda channel: punt
+    camp = EvilTwinCampaign(array, _target(), _input(twin, punt, bssid=_TWIN))
+    await camp._deauth_once(use_channel_card=True)
+    assert punt.broadcasts == 1
+
+
+async def test_step2_deauth_stays_on_punt_card_only():
+    """Step 2's continuous deauth keeps using only the punt card (use_channel_card defaults off), so
+    the running twin's radio is never co-opted mid-campaign for a deauth broadcast."""
+    array, twin, punt = _FakeArray(), _FakeIface(), _FakeIface()
+    best = _FakeIface()
+    array.select_iface = lambda channel: best
+    camp = EvilTwinCampaign(array, _target(), _input(twin, punt, bssid=_TWIN))
+    await camp._deauth_once()                           # Step-2 call: default use_channel_card=False
+    assert punt.broadcasts == 1
+    assert best.broadcasts == 0
 
 
 # ----- step 2: twin + rapid deauth ------------------------------------------
