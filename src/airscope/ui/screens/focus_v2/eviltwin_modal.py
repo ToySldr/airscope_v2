@@ -129,6 +129,12 @@ class EvilTwinInputModal(ModalScreen[Optional[EvilTwinInput]]):
                 yield Label("Requires dnsmasq + adapter with AP mode support",
                             id="portal-note")
 
+            with Horizontal(classes="row"):
+                yield Label("Capture only", classes="row-label")
+                yield Select([("OFF - full EvilTwin (capture + twin + crack)", False),
+                              ("ON  - capture handshake only, no twin/crack", True)],
+                             value=False, allow_blank=False, id="capture-only")
+
             yield Label("", id="warn")
             with Horizontal(id="button-row"):
                 yield Button("Start EvilTwin", variant="primary", id="btn-start")
@@ -206,7 +212,8 @@ class EvilTwinInputModal(ModalScreen[Optional[EvilTwinInput]]):
         self.dismiss(EvilTwinInput(
             twin_iface=host, punt_iface=punter, twin_channel=self.target.channel,
             twin_bssid=twin_bssid,
-            use_captive_portal=self.query_one("#captive-portal", Select).value))
+            use_captive_portal=self.query_one("#captive-portal", Select).value,
+            capture_only=self.query_one("#capture-only", Select).value))
 
     def _error(self, text: str) -> None:
         self._set_warn(f"[red]{text}[/red]")

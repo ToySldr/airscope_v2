@@ -60,6 +60,7 @@ class EvilTwinInput:
     punt_period_sec: Optional[float] = None
     punt_once: bool = False
     use_captive_portal: bool = False
+    capture_only: bool = False
 
 
 class _CandidateFeed:
@@ -119,6 +120,7 @@ class EvilTwinCampaign(Campaign):
         self.twin_bssid = evil_input.twin_bssid.lower()
         self.same_bssid = self.twin_bssid == target.bssid.lower()
         self.use_captive_portal = evil_input.use_captive_portal
+        self.capture_only = evil_input.capture_only
         self.existing_handshake_path = existing_handshake_path
         if self.use_captive_portal:
             from airscope.dot11.ap import beacon_open
@@ -470,6 +472,10 @@ class EvilTwinCampaign(Campaign):
         else:
             if not await self._capture_reference():
                 return
+        if self.capture_only:
+            self.log("[bold green]✓ handshake captured (capture-only mode): stopping "
+                     "before the twin, deauth loop, and online cracking[/bold green]")
+            return
         tx_ok, tx_msg = await self.twin_iface.driver.check_tx_capability()
         if not tx_ok:
             self._fail_tx(tx_msg)

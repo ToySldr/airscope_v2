@@ -233,6 +233,26 @@ def test_loop_aborts_before_twin_when_reference_proves_impossible(monkeypatch):
     assert twin.fake_mac_arms == 0                      # Step 1 gate stopped everything
 
 
+def test_capture_only_stops_after_handshake_without_arming_twin():
+    """capture_only: once Step 1 holds a real handshake the campaign stops cleanly -- the twin is
+    never armed (no Step 2), no rapid-deauth loop, and no online cracking (no Step 3)."""
+    array, twin, punt = _FakeArray(), _FakeIface(), _FakeIface()
+    _seed_single_handshake(array, _BSSID)               # a crackable M1+M2 already present
+    ev = EvilTwinInput(twin_iface=twin, punt_iface=punt, twin_channel=999,
+                       twin_bssid=_TWIN, capture_only=True)
+    camp = EvilTwinCampaign(array, _target(), ev)
+    assert asyncio.run(camp._loop()) is None            # returns right after Step 1
+    assert twin.fake_mac_arms == 0                      # twin never armed (no Step 2)
+    assert camp._deauth_task is None                    # no rapid-deauth loop (no Step 2)
+    assert camp.password is None                        # no cracking (no Step 3)
+
+
+def test_capture_only_defaults_off_in_input():
+    """Behaviour is unchanged unless capture_only is explicitly set."""
+    assert EvilTwinInput(twin_iface=None, punt_iface=None, twin_channel=1,
+                         twin_bssid=_TWIN).capture_only is False
+
+
 # ----- step 2: twin + rapid deauth ------------------------------------------
 
 async def test_rapid_deauth_cadence(monkeypatch):
