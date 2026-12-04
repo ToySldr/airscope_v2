@@ -131,9 +131,9 @@ class EvilTwinInputModal(ModalScreen[Optional[EvilTwinInput]]):
 
             with Horizontal(classes="row"):
                 yield Label("Capture only", classes="row-label")
-                yield Select([("OFF - full EvilTwin (capture + twin + crack)", False),
-                              ("ON  - capture handshake only, no twin/crack", True)],
-                             value=False, allow_blank=False, id="capture-only")
+                yield Select([("ON  - capture handshake only, no twin/crack", True),
+                              ("OFF - full EvilTwin (capture + twin + crack)", False)],
+                             value=True, allow_blank=False, id="capture-only")
 
             yield Label("", id="warn")
             with Horizontal(id="button-row"):
