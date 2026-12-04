@@ -56,7 +56,8 @@ class FakeApStats:
 class FakeAP:
     def __init__(self, twin_iface, bssid: bytes, ssid: str, channel: int, twin_beacon: bytes,
                  rx_source=None, record_m1: Optional[Callable[[bytes], None]] = None,
-                 open_mode: bool = False, external_auth: bool = False):
+                 open_mode: bool = False, external_auth: bool = False,
+                 log: Optional[Callable[[str], None]] = None):
         self.iface = twin_iface
         self.bssid = bssid
         self.ssid = ssid
@@ -66,6 +67,7 @@ class FakeAP:
         self.open_mode = open_mode
         self.external_auth = external_auth
         self.record_m1 = record_m1 or (lambda _frame: None)
+        self._log = log or (lambda _m: None)    # optional arming-progress sink (campaign's TUI log)
         self.stats = FakeApStats()
         self._probe_resp = probe_resp(bssid, ssid, channel)
         self._running = False
@@ -75,13 +77,24 @@ class FakeAP:
 
     async def start(self) -> None:
         self._running = True
+        # Arming is instrumented so a stall localizes itself: each phase logs on entry and on
+        # completion with elapsed time. If the TUI's last arming line has no matching "done", that
+        # phase is the one stuck (the twin-arming hang). set_channel / set_fake_mac both run in a
+        # driver executor, so the event loop (and this log) stays live while a USB op stalls.
         if self.iface.current_channel != self.channel:
+            self._log(f"[et] arming 1/2: tuning twin to ch {self.channel} "
+                      f"(card on ch {self.iface.current_channel})")
+            _t = time.monotonic()
             await self.iface.set_channel(self.channel)
+            self._log(f"[et] arming 1/2: tuned in {time.monotonic() - _t:.1f}s")
         # Verify the channel actually landed where we need it.
         actual = getattr(self.iface, "current_channel", None)
         if actual is not None and actual != self.channel:
             log.warning("[fakeap] channel mismatch: requested %d but card is on %d", self.channel, actual)
+        self._log(f"[et] arming 2/2: programming twin MAC {mac_to_str(self.bssid)}")
+        _t = time.monotonic()
         await self.iface.set_fake_mac(self.bssid, self.bssid)
+        self._log(f"[et] arming 2/2: twin MAC programmed in {time.monotonic() - _t:.1f}s")
         if self.rx_source is not None:
             self.rx_source.register_rx_callback(self.on_rx)
         self._beacon_task = asyncio.create_task(self._beacon_loop())

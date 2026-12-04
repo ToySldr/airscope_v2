@@ -367,7 +367,8 @@ class EvilTwinCampaign(Campaign):
                              self.twin_channel, self.twin_beacon, rx_source=self.twin_iface,
                              record_m1=self.array.record_injected_eapol,
                              open_mode=self.use_captive_portal,
-                             external_auth=self.use_captive_portal)
+                             external_auth=self.use_captive_portal,
+                             log=self.log)
         await self.fakeap.start()
         if self.use_captive_portal:
             self.log(f"[2/3] twin live on ch {self.twin_channel} (OPEN, {self.ssid!r}); "
