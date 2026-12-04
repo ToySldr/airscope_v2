@@ -679,12 +679,13 @@ class ScannerView(Screen):
         return best_ssid
 
     def _ssid_chips_markup(self, ap: AccessPoint) -> str:
-        """Badges to the left of SSID for HS, PMK, WEP, WPS, silenced."""
+        """Badges to the left of SSID for HS, PMK, WEP, WPS, PW (recovered passphrase), silenced."""
         vault = self.app.vault
         has_hs  = vault.has_handshake(ap) or any(hs.is_complete for hs in ap.handshakes.values())
         has_pmk = vault.has_pmkid(ap) or any(hs.pmkid and pmkid_crackable(hs) for hs in ap.handshakes.values())
         has_wep = vault.has_wep_key(ap) or ap.wep_key is not None
         has_wps = vault.has_wps_psk(ap) or ap.wps_pbc_psk is not None
+        has_pw  = vault.has_psk(ap)        # we hold the recovered passphrase (cracked / EvilTwin / WPS)
         silent = Config.is_silenced(ap.bssid)
         badges = [
             (silent, "[red]✗S[/red]"),
@@ -692,6 +693,7 @@ class ScannerView(Screen):
             (has_pmk, "[green]✓PMK[/green]"),
             (has_wep, "[green]✓WEP[/green]"),
             (has_wps, "[green]✓WPS[/green]"),
+            (has_pw, "[green]✓PW[/green]"),
         ]
         return " ".join(text for cond, text in badges if cond)
 
