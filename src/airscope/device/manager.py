@@ -179,6 +179,19 @@ def kernel_backend_selected(vid: int, pid: int) -> bool:
     return _KERNEL_BACKEND_DEFAULT
 
 
+def userspace_supports_ap_mode(vid: int, pid: int) -> bool:
+    """Would ``vid:pid`` host a software AP on the userspace PyUSB backend?
+
+    Reads AP_MODE off the card's userspace chip driver, independent of the backend
+    currently in force. Lets the UI tell a kernel-backend user that relaunching on the
+    PyUSB backend (``AIRSCOPE_CAPTURE=pyusb``) would unlock EvilTwin, instead of implying
+    the hardware itself can't host the fake AP."""
+    claim = supported_ids().get((vid, pid))
+    if claim is None:
+        return False
+    return bool(getattr(claim.import_driver(), "AP_MODE", False))
+
+
 def _kernel_backend_claim(vid: int, pid: int) -> Optional[Tuple[type["Driver"], str]]:
     if not kernel_backend_selected(vid, pid):
         return None

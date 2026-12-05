@@ -35,6 +35,25 @@ def test_not_for_other_adapters():
     assert not mgr.kernel_backend_selected(0x2357, 0x0137)   # a MediaTek id, not ours
 
 
+# --- userspace AP-mode probe (feeds the EvilTwin backend nudge) --------------
+def test_userspace_supports_ap_mode_for_realtek_cards():
+    # Both validated Realtek cards host a software AP on the userspace backend, even though
+    # the kernel-monitor driver they default to cannot -- this is what lets the EvilTwin gate
+    # point the operator at AIRSCOPE_CAPTURE=pyusb instead of implying the hardware can't.
+    assert mgr.userspace_supports_ap_mode(*_8812)
+    assert mgr.userspace_supports_ap_mode(*_8813)
+
+
+def test_userspace_supports_ap_mode_ignores_backend_env(monkeypatch):
+    # It reads the chip driver's AP_MODE regardless of the capture backend in force.
+    monkeypatch.setenv("AIRSCOPE_CAPTURE", "kernel")
+    assert mgr.userspace_supports_ap_mode(*_8813)
+
+
+def test_userspace_supports_ap_mode_false_for_unsupported_id():
+    assert not mgr.userspace_supports_ap_mode(0x1234, 0x5678)
+
+
 # --- driver resolution -------------------------------------------------------
 def test_driver_for_default_is_kernel_backend():
     for vid, pid in (_8812, _8813):

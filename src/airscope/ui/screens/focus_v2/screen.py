@@ -128,6 +128,27 @@ def _wep_key_chip(key_hex) -> str:
     return f"[black bold on cyan] {wep_key_ascii(key_hex)} [/black bold on cyan]"
 
 
+def _eviltwin_block_reason(members) -> Optional[str]:
+    """Why EvilTwin can't start, as a ready-to-log rich line, or None if some card can
+    host the fake AP right now.
+
+    Backend-aware: a card that can't host on the kernel-monitor backend but whose
+    userspace driver supports AP mode gets a 'relaunch with AIRSCOPE_CAPTURE=pyusb'
+    nudge, instead of the dead-end 'none of your cards can' message that reads like a
+    hardware limit."""
+    if any(getattr(m, "supports_ap_mode", False) for m in members):
+        return None
+    from airscope.device.manager import kernel_backend_selected, userspace_supports_ap_mode
+    if any(kernel_backend_selected(m.vid, m.pid) and userspace_supports_ap_mode(m.vid, m.pid)
+           for m in members):
+        return ("[bold red]✗ EvilTwin needs software-AP mode, which the kernel capture "
+                "backend can't host.[/bold red] [dim]This card can do it on the userspace "
+                "backend; relaunch with AIRSCOPE_CAPTURE=pyusb to arm the fake AP.[/dim]")
+    return ("[bold red]✗ EvilTwin needs an adapter with software-AP mode; "
+            "[dim](none of your cards can host the fake AP, so the twin would "
+            "answer no client)[/dim][/bold red]")
+
+
 class FocusViewV2(Screen):
     app: "AirscopeApp"
 
@@ -1003,10 +1024,9 @@ class FocusViewV2(Screen):
         if not ap or not array or not array.members:
             self._log("[red]✗ No target / interface. Cannot start EvilTwin.[/red]")
             return
-        if not any(m.supports_ap_mode for m in array.members):
-            self._log("[bold red]✗ EvilTwin needs an adapter with software-AP mode; "
-                      "[dim](none of your cards can host the fake AP, so the twin would "
-                      "answer no client)[/dim][/bold red]")
+        reason = _eviltwin_block_reason(array.members)
+        if reason is not None:
+            self._log(reason)
             return
         self.app.push_screen(EvilTwinInputModal(ap, array.members), self._on_eviltwin_input)
 
