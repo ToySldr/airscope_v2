@@ -95,6 +95,11 @@ def _seed_wep(d, bssid_dashed, ssid="Net", epoch=1700000000, key_hex="6162636465
         f"SSID: {ssid}\nBSSID: x\nWEP key (hex):   {key_hex}\n", encoding="utf-8")
 
 
+def _seed_eviltwin(d, bssid_dashed, ssid="Net", epoch=1700000000, psk="Doampa1!"):
+    (d / f"{ssid}_{bssid_dashed}_{epoch}_eviltwin_psk.txt").write_text(
+        f"SSID: {ssid}\nBSSID: {bssid_dashed.replace('-', ':')}\nPSK: {psk}\n", encoding="utf-8")
+
+
 def _wep_ap(*, wep_key=None, unique_ivs=0):
     return types.SimpleNamespace(
         encryption="WEP", wep_key=wep_key,
@@ -219,6 +224,15 @@ def test_headline_wps_pin_found_while_held_then_psk_after_teardown():
     Campaign.active = None
     after = _headline(_wpa_ap(wps_pbc_psk="hunter2"))
     assert "WPS PSK recovered" in after[0]
+
+
+def test_headline_eviltwin_psk_labeled_by_source_not_wps(tmp_path):
+    """A PSK recovered via EvilTwin must read 'EvilTwin PSK recovered', NOT the
+    hard-coded 'WPS PSK recovered' (which made a failed WPS run look successful)."""
+    _seed_eviltwin(tmp_path, "aa-bb-cc-dd-ee-ff")
+    h = _headline(_wpa_ap())            # no wps_pbc_psk / wps_pin_psk on the AP
+    assert "EvilTwin PSK recovered" in h[0]
+    assert "WPS" not in h[0]
 
 
 def _iface_with_usable(n):

@@ -55,6 +55,16 @@ def _write_wps_pbc(d, bssid_dashed, ssid="Net", epoch=1700000000, psk="diskpsk")
         f"SSID: {ssid}\nBSSID: x\nPSK: {psk}\n", encoding="utf-8")
 
 
+def _write_eviltwin(d, bssid_dashed, ssid="Net", epoch=1700000001, psk="Doampa1!"):
+    (d / f"{ssid}_{bssid_dashed}_{epoch}_eviltwin_psk.txt").write_text(
+        f"SSID: {ssid}\nBSSID: {bssid_dashed.replace('-', ':')}\nPSK: {psk}\n", encoding="utf-8")
+
+
+def _write_cracked(d, bssid_dashed, ssid="Net", epoch=1700000002, psk="crackpw"):
+    (d / f"{ssid}_{bssid_dashed}_{epoch}_cracked.txt").write_text(
+        f"SSID: {ssid}\nBSSID: {bssid_dashed.replace('-', ':')}\nPSK: {psk}\n", encoding="utf-8")
+
+
 # ---- startup / refresh ------------------------------------------------------
 
 def test_startup_loads_existing_captures(tmp_path):
@@ -151,6 +161,31 @@ def test_non_wps_persisted_is_not_a_psk(tmp_path):
     v.save_handshake(ap, "11:22:33:44:55:66")
     v.save_wep_key(ap, b"abcde")
     assert v.has_psk(ap) is False and v.known_psk(ap) is None
+
+
+def test_known_psk_source_labels_each_route(tmp_path):
+    """known_psk_source returns the CaptureType the PSK actually came from (mirroring
+    known_psk's priority), so the UI can label it correctly instead of assuming WPS."""
+    v = Vault()
+    assert v.known_psk_source(AccessPoint(bssid="00:11:22:33:44:00")) is None
+
+    # Session PBC / PIN fields take priority, in that order.
+    pbc = AccessPoint(bssid="00:11:22:33:44:11")
+    pbc.wps_pbc_psk = "p"
+    assert v.known_psk_source(pbc) == CaptureType.WPS_PBC
+    pin = AccessPoint(bssid="00:11:22:33:44:22")
+    pin.wps_pin_psk = "p"
+    assert v.known_psk_source(pin) == CaptureType.WPS_PIN
+
+    # Persisted EvilTwin PSK (the La Casa case that was mislabeled "WPS").
+    _write_eviltwin(tmp_path, "00-11-22-33-44-33")
+    assert Vault().known_psk_source(
+        AccessPoint(bssid="00:11:22:33:44:33")) == CaptureType.EVILTWIN_PSK
+
+    # Persisted offline crack.
+    _write_cracked(tmp_path, "00-11-22-33-44-44")
+    assert Vault().known_psk_source(
+        AccessPoint(bssid="00:11:22:33:44:44")) == CaptureType.CRACKED
 
 
 def test_kind_predicates(tmp_path):

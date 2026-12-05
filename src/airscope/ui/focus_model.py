@@ -15,7 +15,7 @@ from ..campaigns.pmkid import PmkidHarvestAttack
 from ..campaigns.wep import WepCampaign
 from airscope.crack.wep import CRACK_READY_THRESHOLD
 from airscope.crack.handshake import pmkid_crackable
-from airscope.models import IdKey, IdSource
+from airscope.models import CaptureType, IdKey, IdSource
 from airscope.persist.config import Config
 from ..campaigns.pin import WpsCampaign
 from ..campaigns.deauth import DeauthCampaign
@@ -390,8 +390,18 @@ def derive_headline(ap, array, vault) -> list[str]:
     if ap.wep_key is not None or vault.has_wep_key(ap):
         return ["[black bold on green] ✓ WEP key recovered [/black bold on green]",
                 "[dim]see the event log for the key[/dim]"]
-    if vault.known_psk(ap):
-        return ["[black bold on green] ✓ WPS PSK recovered [/black bold on green]",
+    psk_source = vault.known_psk_source(ap)
+    if psk_source is not None:
+        # Label by the actual route, not a hard-coded "WPS": a PSK held via EvilTwin
+        # or an offline crack must not read as a WPS recovery (it did, and looked
+        # like a WPS success right after a failed WPS run).
+        label = {
+            CaptureType.WPS_PIN: "WPS PSK recovered",
+            CaptureType.WPS_PBC: "WPS PSK recovered",
+            CaptureType.CRACKED: "Password cracked",
+            CaptureType.EVILTWIN_PSK: "EvilTwin PSK recovered",
+        }.get(psk_source, "Password recovered")
+        return [f"[black bold on green] ✓ {label} [/black bold on green]",
                 "[dim]see the event log for the passphrase[/dim]"]
 
     if Config.is_silenced(ap.bssid):

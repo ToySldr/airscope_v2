@@ -119,6 +119,19 @@ class Vault:
                       and p.value), None)
         )
 
+    def known_psk_source(self, ap: "AccessPoint") -> Optional[CaptureType]:
+        """The route by which we hold this AP's passphrase, mirroring known_psk's
+        priority (PBC/PIN this session, then persisted PIN/PBC/crack/EvilTwin), or
+        None. Lets the UI label the source correctly instead of assuming WPS."""
+        if ap.wps_pbc_psk:
+            return CaptureType.WPS_PBC
+        if ap.wps_pin_psk:
+            return CaptureType.WPS_PIN
+        return next((p.type for p in self.persisted(ap.bssid)
+                     if p.type in (CaptureType.WPS_PIN, CaptureType.WPS_PBC,
+                                   CaptureType.CRACKED, CaptureType.EVILTWIN_PSK)
+                     and p.value), None)
+
     def has_psk(self, ap: "AccessPoint") -> bool:
         """True once we hold this AP's passphrase (see known_psk)."""
         return self.known_psk(ap) is not None
