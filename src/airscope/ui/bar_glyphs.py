@@ -18,12 +18,16 @@ from __future__ import annotations
 from airscope.persist.config import Config
 
 # Vertical sparkline ramp (packet dashboard), 9 levels; index 0 is blank.
+# ASCII: a deliberately *tight* density ramp -- 5 distinct glyphs across the 9
+# levels, plateauing on '=' and capping at '#'. A steady rate then sits on one
+# glyph (a flat bar) instead of jittering across many, and a saturated row reads
+# as solid '#'s rather than a blob of '@'s (which looked like streaming text).
 _SPARK_UNICODE = " ▁▂▃▄▅▆▇█"
-_SPARK_ASCII = " .:-=+*#@"
+_SPARK_ASCII = " .:-==###"
 
 # Horizontal left-fractional eighths (signal-bar partial tip), 9 levels; index 0 blank.
 _EIGHTHS_UNICODE = " ▏▎▍▌▋▊▉█"
-_EIGHTHS_ASCII = " .:-=+*#@"
+_EIGHTHS_ASCII = " .:-==###"
 
 # Coarse signal-tier prefix glyphs, low -> high (5 tiers).
 _TIERS_UNICODE = ("▁", "▂", "▃", "▅", "▇")
