@@ -121,6 +121,19 @@ backend (opt-in `AIRSCOPE_CAPTURE=pyusb`, experimental/unsupported) **refuses** 
 hang-prone `rtl88XXau` and fails closed with guidance. The built-in `wlan0` management interface is
 never modified.
 
+## Mixed backends & freeing a card for PyUSB (soft-AP / EvilTwin)
+The PyUSB backend needs the card's in-kernel driver (`rtw88_8812au` / `rtw88_8814au`) **off** the USB
+device, or airscope rejects it with *"Selected adapter is owned by the kernel."* Free it per card:
+- One-shot: `sudo modprobe -r rtw88_8812au` (no replug; frees every card that module binds).
+- Persistent: `echo 'blacklist rtw88_8812au' | sudo tee /etc/modprobe.d/airscope-rtw88-8812.conf`
+  then `sudo modprobe -r rtw88_8812au`. **This blacklist is load-bearing**: remove it and the kernel
+  re-binds the card, so the next PyUSB launch fails with the "owned by the kernel" rejection.
+
+With a per-card `AIRSCOPE_CAPTURE` map you can keep one card on the kernel backend while another runs
+PyUSB in the **same launch**, e.g. `AIRSCOPE_CAPTURE=0bda:8813=kernel,0bda:8812=pyusb` (RTL8814AU for
+recon on the kernel backend, RTL8812AU hosting the soft-AP on PyUSB). Only the PyUSB card needs its
+`rtw88_*` driver freed; the kernel-backend card keeps its driver bound (required, not a problem).
+
 ## Patch provenance (captured — reproducible)
 The source diff is version-controlled at `drivers/rtl88xxau/airscope-88xxau-fixes.patch` (sha256
 `d2bb8984…3004241`), generated against stock `realtek-rtl88xxau 5.6.4.2~git20250330.c3fb89a`. It has

@@ -219,7 +219,7 @@ automatically.
 | Variable | Purpose |
 |----------|---------|
 | `AIRSCOPE_LOG` | Override log level (trace/debug/info/quiet) |
-| `AIRSCOPE_CAPTURE` | Capture backend: `kernel` (default, validated) or `pyusb` (legacy userspace — experimental/unsupported) |
+| `AIRSCOPE_CAPTURE` | Capture backend: `kernel` (default, validated) or `pyusb` (userspace, needed for soft-AP/EvilTwin). Also accepts a per-card map, e.g. `0bda:8813=kernel,0bda:8812=pyusb`, to run different cards on different backends in one launch |
 | `AIRSCOPE_8814_USB_HANDOVER` | Set to `1` to opt into the RTL8814AU USB handover (experimental/unsupported; off by default) |
 | `AIRSCOPE_IN_VM` | Internal: indicates re-exec in VM context |
 | `AIRSCOPE_RTL8188` | RTL8188EU: "mainline" for mainline driver |

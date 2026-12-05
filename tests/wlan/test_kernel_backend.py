@@ -35,6 +35,65 @@ def test_not_for_other_adapters():
     assert not mgr.kernel_backend_selected(0x2357, 0x0137)   # a MediaTek id, not ours
 
 
+# --- per-card backend mapping (mixed backends in one launch) -----------------
+def test_per_card_mapping_splits_backends(monkeypatch):
+    # The headline capability: 8814AU on the kernel backend AND 8812AU on PyUSB, one launch.
+    monkeypatch.setenv("AIRSCOPE_CAPTURE", "0bda:8813=kernel,0bda:8812=pyusb")
+    assert mgr.kernel_backend_selected(*_8813)        # 1900 -> kernel
+    assert not mgr.kernel_backend_selected(*_8812)    # 036ACH -> PyUSB (soft-AP)
+
+
+def test_single_override_leaves_other_on_default(monkeypatch):
+    # Only the 8812AU is pushed to PyUSB; the 8813AU has no entry -> per-adapter default (kernel).
+    monkeypatch.setenv("AIRSCOPE_CAPTURE", "0bda:8812=pyusb")
+    assert not mgr.kernel_backend_selected(*_8812)
+    assert mgr.kernel_backend_selected(*_8813)
+
+
+def test_bare_token_is_default_and_overrides_win(monkeypatch):
+    # A bare token sets the pool default; a per-card entry overrides just that card.
+    monkeypatch.setenv("AIRSCOPE_CAPTURE", "kernel,0bda:8812=pyusb")
+    assert not mgr.kernel_backend_selected(*_8812)    # override
+    assert mgr.kernel_backend_selected(*_8813)        # bare default
+
+
+def test_mapping_accepts_0x_and_mixed_case(monkeypatch):
+    monkeypatch.setenv("AIRSCOPE_CAPTURE", "0X0BDA:0X8813=PYUSB")
+    assert not mgr.kernel_backend_selected(*_8813)
+    assert mgr.kernel_backend_selected(*_8812)        # untouched -> default
+
+
+def test_malformed_entries_fail_safe_to_default(monkeypatch):
+    # A bad value and an unparseable id are both ignored -> per-adapter default stands.
+    monkeypatch.setenv("AIRSCOPE_CAPTURE", "0bda:8812=bogus,notanid=kernel,  ")
+    assert mgr.kernel_backend_selected(*_8812)
+    assert mgr.kernel_backend_selected(*_8813)
+
+
+def test_per_card_mapping_resolves_mixed_drivers(monkeypatch):
+    # End-to-end payoff: driver_for picks a DIFFERENT driver per card under one env.
+    monkeypatch.setenv("AIRSCOPE_CAPTURE", "0bda:8813=kernel,0bda:8812=pyusb")
+    cls_1900, key_1900 = mgr.driver_for(*_8813)
+    cls_036, _ = mgr.driver_for(*_8812)
+    assert cls_1900 is KernelMonitorDriver and key_1900 == "kernel-monitor"
+    assert cls_036 is not KernelMonitorDriver         # userspace PyUSB chip driver
+
+
+# --- env parsing helpers -----------------------------------------------------
+def test_parse_vidpid_forms():
+    assert mgr._parse_vidpid("0bda:8813") == (0x0bda, 0x8813)
+    assert mgr._parse_vidpid("0x0bda:0x8813") == (0x0bda, 0x8813)
+    assert mgr._parse_vidpid("nope") is None
+    assert mgr._parse_vidpid("zz:8813") is None
+
+
+def test_parse_capture_env_shapes():
+    assert mgr._parse_capture_env("") == (None, {})
+    assert mgr._parse_capture_env("pyusb") == ("pyusb", {})
+    glob, ov = mgr._parse_capture_env("kernel,0bda:8812=pyusb")
+    assert glob == "kernel" and ov == {(0x0bda, 0x8812): "pyusb"}
+
+
 # --- userspace AP-mode probe (feeds the EvilTwin backend nudge) --------------
 def test_userspace_supports_ap_mode_for_realtek_cards():
     # Both validated Realtek cards host a software AP on the userspace backend, even though

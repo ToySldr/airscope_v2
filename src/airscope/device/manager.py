@@ -16,7 +16,7 @@ import pkgutil
 import sys
 from dataclasses import dataclass, replace
 from enum import Enum, auto
-from typing import TYPE_CHECKING, Callable, List, NamedTuple, NoReturn, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, NamedTuple, NoReturn, Optional, Tuple
 
 import libusb_package
 import usb.core
@@ -153,28 +153,71 @@ def supported_ids() -> dict[VidPid, Claim]:
 
 # Adapters whose kernel driver already does monitor-mode RX. The kernel-monitor backend captures
 # through that bound driver with NO USB detach -- kernel ownership is REQUIRED, not a problem. These
-# default to the kernel backend; AIRSCOPE_CAPTURE=pyusb forces the userspace PyUSB driver (the
-# optional, guarded alternative), AIRSCOPE_CAPTURE=kernel forces the kernel backend everywhere it
-# applies.
+# default to the kernel backend; AIRSCOPE_CAPTURE picks the backend per card (see
+# kernel_backend_selected / _parse_capture_env).
 _KERNEL_BACKEND_IDS = {(0x0bda, 0x8812), (0x0bda, 0x8813)}
 # Default for these adapters after live validation (2026-11-23: both captured through the app on the
 # kernel backend, individually and simultaneously, no USB detach). AIRSCOPE_CAPTURE=pyusb opts back
 # into the userspace PyUSB driver (the guarded alternative).
 _KERNEL_BACKEND_DEFAULT = True
 _KERNEL_BACKEND_KEY = "kernel-monitor"
+_BACKEND_KERNEL = "kernel"
+_BACKEND_PYUSB = "pyusb"
+
+
+def _parse_vidpid(token: str) -> Optional[Tuple[int, int]]:
+    """``"0bda:8813"`` / ``"0x0bda:0x8813"`` -> ``(0x0bda, 0x8813)``; None if unparseable."""
+    vid_s, sep, pid_s = token.partition(":")
+    if not sep:
+        return None
+    try:
+        return int(vid_s, 16), int(pid_s, 16)
+    except ValueError:
+        return None
+
+
+def _parse_capture_env(raw: str) -> Tuple[Optional[str], Dict[Tuple[int, int], str]]:
+    """Split ``AIRSCOPE_CAPTURE`` into ``(global default token, {(vid, pid): token})``.
+
+    Each comma-separated entry is either a bare backend token (``kernel`` / ``pyusb``), which sets
+    the default for every eligible card, or ``vid:pid=token`` (hex, ``0x`` optional), which overrides
+    a single card. This lets one launch run different cards on different backends, e.g.
+    ``0bda:8813=kernel,0bda:8812=pyusb`` (RTL8814AU on the kernel backend, RTL8812AU on PyUSB for
+    soft-AP), while a plain ``kernel`` / ``pyusb`` keeps the old whole-pool behaviour. A later bare
+    token wins as the default; a later override wins for its card. Unrecognised entries are ignored,
+    so a malformed value fails safe to the per-adapter default."""
+    global_choice: Optional[str] = None
+    overrides: Dict[Tuple[int, int], str] = {}
+    for entry in raw.split(","):
+        entry = entry.strip().lower()
+        if not entry:
+            continue
+        key, sep, val = entry.partition("=")
+        if sep:
+            val = val.strip()
+            ids = _parse_vidpid(key.strip())
+            if ids is not None and val in (_BACKEND_KERNEL, _BACKEND_PYUSB):
+                overrides[ids] = val
+        elif entry in (_BACKEND_KERNEL, _BACKEND_PYUSB):
+            global_choice = entry
+    return global_choice, overrides
 
 
 def kernel_backend_selected(vid: int, pid: int) -> bool:
     """Should ``vid:pid`` capture via the kernel-monitor backend (vs the userspace PyUSB driver)?
 
     Only for the validated Realtek adapters, and only on Linux (``AF_PACKET`` + ``iw``). Honours
-    ``AIRSCOPE_CAPTURE`` (``kernel`` / ``pyusb``); otherwise the per-adapter default."""
+    ``AIRSCOPE_CAPTURE``: a plain ``kernel`` / ``pyusb`` applies to every eligible card (unchanged
+    whole-pool behaviour), or a per-card mapping like ``0bda:8813=kernel,0bda:8812=pyusb`` picks each
+    card's backend in a single launch; a card with no entry falls back to a bare token or the
+    per-adapter default."""
     if not sys.platform.startswith("linux") or (vid, pid) not in _KERNEL_BACKEND_IDS:
         return False
-    choice = os.environ.get("AIRSCOPE_CAPTURE", "").strip().lower()
-    if choice == "pyusb":
+    global_choice, overrides = _parse_capture_env(os.environ.get("AIRSCOPE_CAPTURE", ""))
+    choice = overrides.get((vid, pid), global_choice)
+    if choice == _BACKEND_PYUSB:
         return False
-    if choice == "kernel":
+    if choice == _BACKEND_KERNEL:
         return True
     return _KERNEL_BACKEND_DEFAULT
 
