@@ -128,6 +128,27 @@ def _wep_key_chip(key_hex) -> str:
     return f"[black bold on cyan] {wep_key_ascii(key_hex)} [/black bold on cyan]"
 
 
+def _eviltwin_block_reason(members) -> Optional[str]:
+    """Why EvilTwin can't start, as a ready-to-log rich line, or None if some card can
+    host the fake AP right now.
+
+    Backend-aware: a card that can't host on the kernel-monitor backend but whose
+    userspace driver supports AP mode gets a 'relaunch with AIRSCOPE_CAPTURE=pyusb'
+    nudge, instead of the dead-end 'none of your cards can' message that reads like a
+    hardware limit."""
+    if any(getattr(m, "supports_ap_mode", False) for m in members):
+        return None
+    from airscope.device.manager import kernel_backend_selected, userspace_supports_ap_mode
+    if any(kernel_backend_selected(m.vid, m.pid) and userspace_supports_ap_mode(m.vid, m.pid)
+           for m in members):
+        return ("[bold red]✗ EvilTwin needs software-AP mode, which the kernel capture "
+                "backend can't host.[/bold red] [dim]This card can do it on the userspace "
+                "backend; relaunch with AIRSCOPE_CAPTURE=pyusb to arm the fake AP.[/dim]")
+    return ("[bold red]✗ EvilTwin needs an adapter with software-AP mode; "
+            "[dim](none of your cards can host the fake AP, so the twin would "
+            "answer no client)[/dim][/bold red]")
+
+
 class FocusViewV2(Screen):
     app: "AirscopeApp"
 
@@ -142,7 +163,7 @@ class FocusViewV2(Screen):
         Binding("c", "campaign('chop')", "ChopChop", show=True),
         Binding("w", "wps_pbc_mode", "WPS PBC", show=True),
         Binding("s", "silence", "Silence", show=True),
-        Binding("q", "quit", "Quit", show=True),
+        Binding("q", "app.request_quit", "Quit", show=True),
     ]
 
     _DEAUTH_SEL_ROUNDS = 10
@@ -909,10 +930,13 @@ class FocusViewV2(Screen):
         if not ap or not array:
             self._log("[red]✗ No target / interface. Aborting SAE capture.[/red]")
             return
+        started = self._controls.start(SaeCampaign, array, ap,
+                                       log=lambda m: self._log(treelog.branch(m)))
+        if started is None:
+            self._log("[yellow]Another attack is still active; stop it or wait for it to finish, then retry.[/yellow]")
+            return
         self._log(f"SAE capture on [bold cyan]{escape(ap.ssid or ap.bssid)}[/bold cyan] "
                   f"(passive: PMF cannot stop it)")
-        self._controls.start(SaeCampaign, array, ap,
-                             log=lambda m: self._log(treelog.branch(m)))
 
     def _finish_sae(self, camp) -> None:
         """Save captured pairs (if any) when the SAE listen ends."""
@@ -941,9 +965,12 @@ class FocusViewV2(Screen):
         if not ap or not array:
             self._log("[red]✗ No target / interface. Aborting PMKID harvest.[/red]")
             return
+        started = self._controls.start(PmkidHarvestAttack, array, ap,
+                                       log=lambda m: self._log(treelog.branch(m)))
+        if started is None:
+            self._log("[yellow]Another attack is still active; stop it or wait for it to finish, then retry.[/yellow]")
+            return
         self._log(pmkid_log.header(escape(ap.ssid or ap.bssid)))
-        self._controls.start(PmkidHarvestAttack, array, ap,
-                             log=lambda m: self._log(treelog.branch(m)))
 
     def _finish_pmkid(self, camp) -> None:
         """Handle a completed harvest."""
@@ -976,9 +1003,12 @@ class FocusViewV2(Screen):
         if not ap or not array:
             self._log("[red]✗ No target / interface. Aborting Deauth.[/red]")
             return
+        started = self._controls.start(DeauthCampaign, array, ap, log=self._log)
+        if started is None:
+            self._log("[yellow]Another attack is still active; stop it or wait for it to finish, then retry.[/yellow]")
+            return
         self._log(f"[bold]Deauth[/bold] of [bold]{escape(ap.ssid or ap.bssid)}[/bold]: "
                   "forcing a re-handshake")
-        self._controls.start(DeauthCampaign, array, ap, log=self._log)
 
     def _finish_deauth(self, camp) -> None:
         """Reap a completed deauth run. A captured handshake is saved+toasted by the
@@ -1003,10 +1033,9 @@ class FocusViewV2(Screen):
         if not ap or not array or not array.members:
             self._log("[red]✗ No target / interface. Cannot start EvilTwin.[/red]")
             return
-        if not any(m.supports_ap_mode for m in array.members):
-            self._log("[bold red]✗ EvilTwin needs an adapter with software-AP mode; "
-                      "[dim](none of your cards can host the fake AP, so the twin would "
-                      "answer no client)[/dim][/bold red]")
+        reason = _eviltwin_block_reason(array.members)
+        if reason is not None:
+            self._log(reason)
             return
         self.app.push_screen(EvilTwinInputModal(ap, array.members), self._on_eviltwin_input)
 
@@ -1080,7 +1109,7 @@ class FocusViewV2(Screen):
     def _finish_eviltwin(self, camp) -> None:
         """Reap a finished EvilTwin: a recovered PSK, a captured handshake, or a plain stop."""
         if camp.password:
-            ap = camp.target
+            ap = camp.ap
             name = escape(ap.ssid or ap.bssid)
             self._log(treelog.branch(
                 f"[black bold on green] Password for {name}: "
@@ -1154,10 +1183,14 @@ class FocusViewV2(Screen):
 
     def _launch_wps_pin(self, ap, array) -> None:
         try:
+            started = self._controls.start(WpsCampaign, array, ap,
+                                           log=lambda m: self._log(treelog.branch(m)),
+                                           attempt_delay=Config.wps_attempt_delay)
+            if started is None:
+                self._log("[yellow]Another attack is still active; stop it or wait for it to finish, then retry.[/yellow]")
+                return
             name = escape(ap.ssid or ap.bssid)
             self._log(f"[bold]WPS PIN brute[/bold] started on [bold cyan]{name}[/bold cyan]")
-            self._controls.start(WpsCampaign, array, ap,
-                                 log=lambda m: self._log(treelog.branch(m)))
         except Exception as exc:
             logger.exception("WPS PIN start failed")
             self._log(f"[bold red]✗ WPS PIN failed to start:[/bold red] {escape(str(exc))}")
