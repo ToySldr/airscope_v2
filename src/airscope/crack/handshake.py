@@ -206,6 +206,18 @@ class CrackablePair:
         """ANonce: fresh per association, so it identifies one 4-way instance."""
         return self.anonce_frame.nonce
 
+    @property
+    def snonce(self) -> bytes:
+        """The SNonce the station hashed into the MIC: the MIC frame's OWN Key Nonce,
+        read from its EAPOL payload (bytes [17:49]) -- the authoritative source hashcat
+        uses. ``mic_frame.nonce`` is not reliably the SNonce (the hc22000 loader fills
+        every message nonce with the ANonce), so MIC derivations must read it here."""
+        pl = self.mic_frame.eapol_payload
+        off = _MIC_OFFSET - 64
+        if len(pl) >= _MIC_OFFSET:
+            return bytes(pl[off:off + _NONCE_LEN])
+        return self.mic_frame.nonce
+
 
 def _replay(f: HandshakeMessage) -> int:
     return int.from_bytes(bytes.fromhex(f.replay_hex), "big")
@@ -335,7 +347,7 @@ def mic_matches(candidate: str, ssid: str, hs: Handshake,
     aa = bytes.fromhex(hs.bssid.replace(":", ""))
     spa = bytes.fromhex(hs.client_mac.replace(":", ""))
     expected = mic_for(candidate, ssid, aa, spa, pair.anonce_frame.nonce,
-                       pair.mic_frame.nonce, bytes(payload))
+                       pair.snonce, bytes(payload))
     return expected == pair.mic_frame.mic
 
 

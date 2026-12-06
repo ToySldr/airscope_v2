@@ -373,7 +373,7 @@ def derive_headline(ap, array, vault) -> list[str]:
                     f"[dim]saved to {Config.captures_dir}/[/dim]"]
         stats = getattr(camp.fakeap, "stats", None)
         if stats is None:
-            return [f"[bold cyan]EvilTwin arming…[/bold cyan] on CH {camp.twin_channel}"]
+            return [f"[bold cyan]EvilTwin: capturing handshake…[/bold cyan] on CH {camp.twin_channel}"]
         return [f"[bold cyan]EvilTwin active[/bold cyan] on CH {camp.twin_channel}",
                 f"[dim]auth:{stats.auth} · assoc:{stats.assoc} · M2:{stats.m2}[/dim]",
                 f"[dim]probes: {stats.probes_direct} direct · "
