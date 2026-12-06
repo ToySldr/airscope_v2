@@ -155,6 +155,28 @@ class Driver(ABC):
                 await asyncio.sleep(0.001)
         return False                                   # never ACKed after every send
 
+    async def inject_flood(self, mpdus: List[bytes], duration_s: float,
+                           pace_s: float = 0.003) -> int:
+        """Transmit ``mpdus`` on repeat, fire-and-forget, for ``duration_s`` seconds; return the
+        number of frames sent. This default loops ``inject_frame`` on the event loop, so under a
+        busy TUI the cadence is throttled by loop-scheduling latency (the very problem that drops
+        Step-1 deauth to ~2 bursts/120 s). Chips whose bulk-OUT write is guarded by a real
+        ``threading.Lock`` override this to run the whole loop in ONE executor thread, making the
+        TX rate independent of the asyncio loop -- see ``RTL8812AUDriver.inject_flood``."""
+        if not mpdus:
+            return 0
+        end = time.monotonic() + duration_s
+        sent = 0
+        while time.monotonic() < end:
+            for m in mpdus:
+                if await self.inject_frame(m):
+                    sent += 1
+                if pace_s:
+                    await asyncio.sleep(pace_s)
+                if time.monotonic() >= end:
+                    break
+        return sent
+
     @abstractmethod
     async def _inject_frame(self, frame_bytes: bytes) -> bool:
         """Build the chip's TX descriptor and send ``frame_bytes`` once over bulk-OUT."""

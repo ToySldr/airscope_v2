@@ -39,6 +39,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 from typing import Callable, Optional
 
 import usb.core
@@ -505,6 +506,50 @@ class RTL8812AUDriver(Driver):
             logger.warning("inject_frame: short write %d/%d to 0x%02x", sent, len(payload), ep)
             return False
         return True
+
+    async def inject_flood(self, mpdus: list, duration_s: float,
+                           pace_s: float = 0.003) -> int:
+        """Aireplay-style blocking TX flood. Pre-build each MPDU's MGMT tx-desc once, then loop
+        ``write_bulk`` on the MGMT bulk-OUT pipe inside a SINGLE executor thread until
+        ``duration_s`` elapses -- taking ``_dev_lock`` per frame (so the reader's bulk-IN still
+        interleaves) and pacing ``pace_s`` between frames. The whole loop runs OFF the event loop,
+        so a busy Textual render loop cannot throttle the cadence: the per-frame
+        ``await inject_frame`` path collapses to ~2 bursts/120 s under the UI, while this sustains
+        the steady de-auth pressure (~hundreds of frames/s, like aireplay-ng) that actually forces
+        a client to drop and reconnect."""
+        if not self._bulk_out_eps or not mpdus:
+            return 0
+        ep = pick_bulk_out_ep(self._bulk_out_eps, queue=TX_DESC_QSEL_MGMT)
+        band_2g = self.current_band_is_2g
+        payloads = []
+        for m in mpdus:
+            try:
+                payloads.append(build_tx_desc_mgmt(m, band_is_2g=band_2g) + m)
+            except ValueError:
+                pass
+        if not payloads:
+            return 0
+        loop = asyncio.get_event_loop()
+
+        def _flood() -> int:
+            end = time.monotonic() + duration_s
+            sent = 0
+            while time.monotonic() < end:
+                for payload in payloads:
+                    try:
+                        with self._dev_lock:
+                            n = write_bulk(self.dev, ep, payload, timeout_ms=200)
+                        if n == len(payload):
+                            sent += 1
+                    except usb.core.USBError:
+                        pass
+                    if pace_s:
+                        time.sleep(pace_s)
+                    if time.monotonic() >= end:
+                        break
+            return sent
+
+        return await loop.run_in_executor(None, _flood)
 
     def _stamp_tx_seq(self, frame_bytes: bytes) -> bytes:
         """Realtek HW assigns the 802.11 sequence number (the txdesc sets EN_HWSEQ), so the
