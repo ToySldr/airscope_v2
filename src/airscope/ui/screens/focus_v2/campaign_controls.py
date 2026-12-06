@@ -6,6 +6,7 @@ from typing import Optional
 from airscope.campaigns.campaign import Campaign
 from airscope.campaigns.wep import WepCampaign
 from airscope.campaigns.eviltwin import EvilTwinCampaign, EvilTwinInput
+from airscope.campaigns.pin import WpsCampaign
 
 
 class CampaignControls:
@@ -20,7 +21,8 @@ class CampaignControls:
     def start(self, campaign: type[Campaign], array, ap, *,
               log=None, evil_input: Optional[EvilTwinInput] = None,
               recovered: Optional[object] = None,
-              existing_handshake_path=None) -> Optional[Campaign]:
+              existing_handshake_path=None,
+              attempt_delay: float = 0.0) -> Optional[Campaign]:
         """Construct and run one campaign, None if another campaign is active.
 
         Constructors differ per campaign (intentionally not unified): wep takes
@@ -36,6 +38,8 @@ class CampaignControls:
                             existing_handshake_path=existing_handshake_path)
             if recovered is not None:
                 inst.on_recovered = recovered
+        elif campaign is WpsCampaign:
+            inst = campaign(array, ap, log=log, attempt_delay=attempt_delay)
         else:
             inst = campaign(array, ap, log=log)
         inst.run()

@@ -100,13 +100,39 @@ class SaveFooter(Horizontal):
         self.app.pop_screen()
 
 
+class WpsDelaySetting(VerticalGroup):
+    DEFAULT_CSS = """
+    WpsDelaySetting { border: round $primary }
+    """
+    OPTIONS = [
+        ("Off (fastest)", 0.0),
+        ("5 seconds", 5.0),
+        ("10 seconds", 10.0),
+        ("15 seconds", 15.0),
+        ("30 seconds", 30.0),
+        ("60 seconds", 60.0),
+    ]
+
+    def compose(self) -> ComposeResult:
+        self.border_title = "WPS PIN: delay between tries"
+        current = Config.wps_attempt_delay
+        values = [val for _, val in self.OPTIONS]
+        value = current if current in values else 0.0
+        yield Select(self.OPTIONS, id="wps_delay", value=value, allow_blank=False)
+
+    @on(Select.Changed, "#wps_delay")
+    def select_wps_delay(self, event: Select.Changed) -> None:
+        if event.value is not None:
+            Config.wps_attempt_delay = float(event.value)
+
+
 class PreferencesModal(ModalScreen):
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
 
     DEFAULT_CSS = """
     PreferencesModal { align: center middle; }
     PreferencesModal #dialog {
-        width: 44; height: auto;
+         width: 74; height: auto;
         max-height: 100%;
         border: thick $primary; background: $surface; padding: 0 2;
     }
@@ -122,8 +148,12 @@ class PreferencesModal(ModalScreen):
             yield Label("Preferences", id="title")
             yield ThemeSetting()
             yield SortDelaySetting()
+            yield WpsDelaySetting()
             yield CapturesDirSetting()
+            yield WordlistSetting()  # airscope-global-dictionary-setting
             yield Checkbox("Save .pcap handshakes", value=Config.save_pcap, id="save_pcap")
+            yield Checkbox("ASCII meter bars (for terminals without block glyphs)",
+                           value=Config.ascii_bars, id="ascii_bars")
             yield SaveFooter()
 
     def on_mount(self) -> None:
@@ -132,11 +162,33 @@ class PreferencesModal(ModalScreen):
 
     @on(Button.Pressed, "#save")
     def save_pressed(self, event: Event):
+        # Validate before changing ANY persistent preferences.
+        from pathlib import Path
+        raw_wordlist = self.query_one("#wordlist_path", Input).value.strip()
+        if raw_wordlist:
+            target = Path(raw_wordlist).expanduser()
+            if not target.is_absolute() or not target.is_file():
+                self.notify("Dictionary must be an existing file at an absolute path.",
+                            title="Dictionary", severity="error")
+                return
+            try:
+                with target.open("rb") as stream:
+                    stream.read(1)
+            except OSError as exc:
+                self.notify(f"Cannot read dictionary: {exc}",
+                            title="Dictionary", severity="error")
+                return
+            selected_wordlist = str(target.resolve())
+        else:
+            selected_wordlist = ""  # use automatic RockYou discovery
+        Config.wordlist_path = selected_wordlist
         Config.theme = self.app.theme
         Config.captures_dir = self.query_one("#captures_dir", Input).value
         self.app.vault.refresh()
         Config.save_pcap = self.query_one("#save_pcap", Checkbox).value
+        Config.ascii_bars = self.query_one("#ascii_bars", Checkbox).value
         Config.scanner_sort_delay = float(self.query_one("#sort_delay", Select).value)
+        Config.wps_attempt_delay = float(self.query_one("#wps_delay", Select).value)
         self._save_and_dismiss()
 
     def _save_and_dismiss(self) -> None:

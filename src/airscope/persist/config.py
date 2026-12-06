@@ -18,10 +18,13 @@ class Config:
     theme: str = "airscope-noir"
     captures_dir: str = "captures"
     save_pcap: bool = True
+    wordlist_path: str = ""  # airscope-global-dictionary-setting: blank = auto RockYou
     log_level: str = "info"
     scanner_sort: str = "signal"
     scanner_sort_reverse: bool = True
     scanner_sort_delay: float = 2.0
+    wps_attempt_delay: float = 0.0  # pause (s) between WPS PIN tries; raise to dodge rate-locks
+    ascii_bars: bool = False  # ASCII meter fallback for terminals lacking block glyphs
     silenced_bssids: list[str] = []
 
     @classmethod
@@ -62,13 +65,19 @@ class Config:
                 # will simply return {} and airscope shows "no captures".
                 cls.captures_dir = captures_dir_raw
         cls.save_pcap = data.get("save_pcap", cls.save_pcap)
+        cls.wordlist_path = str(data.get("wordlist_path", "") or "")
         cls.theme = data.get("theme", cls.theme)
         cls.log_level = data.get("log_level", cls.log_level)
         cls.scanner_sort = data.get("scanner_sort", cls.scanner_sort)
         cls.scanner_sort_reverse = data.get("scanner_sort_reverse", cls.scanner_sort_reverse)
+        cls.ascii_bars = bool(data.get("ascii_bars", cls.ascii_bars))
         raw_delay = data.get("scanner_sort_delay", cls.scanner_sort_delay)
         try:
             cls.scanner_sort_delay = float(raw_delay)
+        except (ValueError, TypeError):
+            pass
+        try:
+            cls.wps_attempt_delay = max(0.0, float(data.get("wps_attempt_delay", cls.wps_attempt_delay)))
         except (ValueError, TypeError):
             pass
         raw = data.get("silenced_bssids", cls.silenced_bssids)
@@ -79,11 +88,14 @@ class Config:
         text = (
             f"captures_dir = {_fmt(cls.captures_dir)}\n"
             f"save_pcap = {_fmt(cls.save_pcap)}\n"
+            f"wordlist_path = {_fmt(cls.wordlist_path)}\n"
             f"theme = {_fmt(cls.theme)}\n"
             f"log_level = {_fmt(cls.log_level)}\n"
             f"scanner_sort = {_fmt(cls.scanner_sort)}\n"
             f"scanner_sort_reverse = {_fmt(cls.scanner_sort_reverse)}\n"
             f"scanner_sort_delay = {_fmt(cls.scanner_sort_delay)}\n"
+            f"wps_attempt_delay = {_fmt(cls.wps_attempt_delay)}\n"
+            f"ascii_bars = {_fmt(cls.ascii_bars)}\n"
             f"silenced_bssids = {_fmt(cls.silenced_bssids)}\n"
         )
         try:
