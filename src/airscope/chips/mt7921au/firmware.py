@@ -8,6 +8,9 @@ mt76_connac_mcu_send_ram_firmware).
 See src/airscope/chips/mt7921au/MT7921AU.md for wire-format details.
 """
 import logging
+import os
+import sys
+import time
 import struct
 import asyncio
 import usb.core
@@ -69,8 +72,55 @@ class MT7921AUFirmwareLoader:
     # Top-level orchestration
     # ------------------------------------------------------------------
 
+    def _linux_usb_reset(self) -> None:
+        """Linux-only: issue usb_reset_device (the first step of the kernel's
+        mt7921u_probe) to recover the bulk endpoints. A prior kernel-driver detach
+        (mt7921u/btusb sysfs-unbind, or `modprobe -r`) leaves EP 0x08 HALTED, so the
+        first MCU bulk write (PATCH_SEM_CONTROL) fails with EIO even though the chip
+        reads cold over EP0. libusb's reset recovers the pipes; it can invalidate the
+        handle, so the device is re-acquired at the SAME physical port afterwards.
+
+        No-op off Linux: on WinUSB a reset re-acquires at the same address still
+        unresponsive (see load_firmware), so there it is skipped. Harmless on an
+        already-clean chip (just re-enumerates it); mirrors what the kernel does
+        unconditionally on every probe."""
+        if not sys.platform.startswith("linux"):
+            return
+        VID, PID = 0x0e8d, 0x7961
+        dev = self.transport.dev
+        bus = getattr(dev, "bus", None)
+        try:
+            ports = tuple(dev.port_numbers) if dev.port_numbers else None
+        except (AttributeError, usb.core.USBError):
+            ports = None
+        try:
+            dev.reset()
+            logger.info("MT7921AU: usb_reset_device issued (recovering bulk endpoints).")
+        except usb.core.USBError as e:
+            logger.debug(f"usb_reset_device raised {e}; re-acquiring handle.")
+        usb.util.dispose_resources(dev)
+        time.sleep(1.0)
+        for _ in range(20):
+            for cand in usb.core.find(find_all=True, idVendor=VID, idProduct=PID):
+                try:
+                    cand_ports = tuple(cand.port_numbers) if cand.port_numbers else None
+                except (AttributeError, usb.core.USBError):
+                    cand_ports = None
+                if cand.bus == bus and (ports is None or cand_ports == ports):
+                    self.transport.dev = cand
+                    logger.debug("MT7921AU: re-acquired handle after reset "
+                                 f"(bus={bus} ports={ports}).")
+                    return
+            time.sleep(0.25)
+        logger.warning("MT7921AU: device did not re-appear at the same port after "
+                       "reset; keeping the pre-reset handle.")
+
     async def load_firmware(self) -> bool:
         logger.debug("Starting MT7921AU firmware upload sequence...")
+
+        # Linux: recover endpoints left halted by a prior kernel-driver
+        # detach before any bulk I/O (kernel mt7921u_probe does this first).
+        self._linux_usb_reset()
 
         # Claim the vendor-specific (class 0xFF) interface that owns the bulk EPs.
         # Its number differs per unit (PAU0F=0, AWUS036AXML=3), so detect it.
@@ -113,11 +163,21 @@ class MT7921AUFirmwareLoader:
         # usb_reset_device is available). Bail instead. See MT7921AU.md "Warm re-attach".
         misc = self.transport.read_reg32_unified(MT_CONN_ON_MISC)
         if (misc & MT_TOP_MISC2_FW_N9_RDY) != 0:
-            logger.error(
-                f"load_firmware reached on a warm chip (MT_CONN_ON_MISC=0x{misc:x}); "
-                "warm chips must take the _warm_reattach path, not a cold boot. Aborting."
-            )
-            return False
+            # Warm MCU (resident N9 firmware): it does not speak the boot-ROM download
+            # protocol, so PATCH_SEM_CONTROL would never answer. Run the kernel's
+            # mt792xu_wfsys_reset (EP0/UHW, no bulk) to return the MCU to boot-ROM state,
+            # exactly as mt7921u_probe does when FW_N9_RDY is set. (Supersedes the old
+            # WinUSB-era "bail on warm" assumption; the UHW bus works on Linux.)
+            logger.info(f"load_firmware: MT_CONN_ON_MISC=0x{misc:x} (FW_N9_RDY set); "
+                        "running WFSYS reset before cold boot.")
+            if not await self._wfsys_reset():
+                logger.error("WFSYS reset failed; cannot cold-boot (a physical replug may be needed).")
+                return False
+            misc = self.transport.read_reg32_unified(MT_CONN_ON_MISC)
+            if (misc & MT_TOP_MISC2_FW_N9_RDY) != 0:
+                logger.error(f"Chip still warm after WFSYS reset (MISC=0x{misc:x}); aborting.")
+                return False
+            logger.info(f"WFSYS reset OK; MT_CONN_ON_MISC now 0x{misc:x} (cold).")
 
         logger.debug("Sending MCU power-on...")
         self.transport.send_vendor_request(
@@ -223,6 +283,43 @@ class MT7921AUFirmwareLoader:
         val = self.transport.read_reg32_unified(addr)
         new = (val & ~clear_mask) | set_mask
         self.transport.write_reg32_unified(addr, new)
+
+    async def _wfsys_reset(self) -> bool:
+        """Port of mt792xu_wfsys_reset (mt792x_usb.c): WF-subsystem whole-path reset
+        over the EP0 UHW bus (no bulk I/O), returning a warm MCU to boot-ROM state so
+        the ROM-patch download protocol is serviced. The kernel runs this in
+        mt7921u_probe whenever FW_N9_RDY is set, before mcu_power_on. Returns True once
+        WFSYS_INIT_DONE asserts."""
+        # (a) mt792xu_wait_udma_idle: flush RX, then wait for RX/TX busy to clear.
+        self._rmw(MT_UDMA_WLCFG_0, 0, MT_WL_RX_FLUSH)
+        for _ in range(100):
+            v = self.transport.read_reg32_unified(MT_UDMA_WLCFG_0)
+            if (v & (MT_WL_RX_BUSY | MT_WL_TX_BUSY)) == 0:
+                break
+            await asyncio.sleep(0.01)
+        else:
+            logger.warning("wfsys_reset: UDMA not idle after ~1s (continuing)")
+        # (b) clear the bulk-EP reset-option bits (epctl_rst_opt(false)).
+        self._epctl_rst_opt()
+        # (c-e) pulse WF_WHOLE_PATH reset on MT_CBTOP_RGU_WF_SUBSYS_RST (UHW bus).
+        v = self.transport.read_reg32_uhw(MT_CBTOP_RGU_WF_SUBSYS_RST)
+        self.transport.write_reg32_uhw(MT_CBTOP_RGU_WF_SUBSYS_RST,
+                                       v | MT_CBTOP_RGU_WF_SUBSYS_RST_WF_WHOLE_PATH)
+        await asyncio.sleep(0.001)   # kernel uses ~20us; 1ms for userspace margin
+        v = self.transport.read_reg32_uhw(MT_CBTOP_RGU_WF_SUBSYS_RST)
+        self.transport.write_reg32_uhw(MT_CBTOP_RGU_WF_SUBSYS_RST,
+                                       v & ~MT_CBTOP_RGU_WF_SUBSYS_RST_WF_WHOLE_PATH)
+        # (f) mt7921 need_status_sel: write 0 to the status-select register.
+        self.transport.write_reg32_uhw(MT_UDMA_CONN_INFRA_STATUS_SEL, 0)
+        # (g) poll MT_UDMA_CONN_INFRA_STATUS for WFSYS_INIT_DONE.
+        for _ in range(MT792x_WFSYS_INIT_RETRY_COUNT):
+            s = self.transport.read_reg32_uhw(MT_UDMA_CONN_INFRA_STATUS)
+            if (s & MT_UDMA_CONN_WFSYS_INIT_DONE) != 0:
+                logger.info("wfsys_reset: WFSYS_INIT_DONE asserted (MCU reset to boot-ROM).")
+                return True
+            await asyncio.sleep(0.1)
+        logger.error("wfsys_reset: WFSYS_INIT_DONE never asserted after reset.")
+        return False
 
     def _dma_init(self, resume: bool = False):
         """Port of mt792xu_dma_init (mt792x_usb.c) — pre-firmware WFDMA bring-up,

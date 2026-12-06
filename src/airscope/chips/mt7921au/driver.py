@@ -1,4 +1,5 @@
 import logging
+import os
 from pathlib import Path
 from typing import Optional, Callable
 
@@ -119,6 +120,9 @@ class MT7921AUDriver(Driver):
         register access) but does NOT clear-halt or reset: a warm chip must not be
         cold-booted. Reading MT_CONN_ON_MISC is HW-verified safe on this chip.
         Returns False (treat as cold) if the read fails."""
+        if os.environ.get("AIRSCOPE_MT7921_FORCE_COLD", "").strip().lower() in ("1", "true", "yes"):
+            logger.info("MT7921AU: AIRSCOPE_MT7921_FORCE_COLD set; forcing cold boot")
+            return False
         self.firmware._claim_vendor_interface(clear_halts=False)
         try:
             misc = self.transport.read_reg32_unified(MT_CONN_ON_MISC)

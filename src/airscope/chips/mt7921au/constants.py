@@ -301,6 +301,22 @@ MT_WFDMA_NEED_REINIT            = 0x00000002   # BIT(1)
 MT_CONN_ON_MISC           = 0x7c0600f0
 MT_TOP_MISC2_FW_PWR_ON    = 0x1     # BIT(0): MCU power-on done
 MT_TOP_MISC2_FW_N9_RDY    = 0x3     # GENMASK(1,0): firmware fully ready
+# --- WFSYS reset (mt792xu_wfsys_reset, mt792x_usb.c) ---------------------------
+# The kernel runs this whenever FW_N9_RDY is set (warm MCU), BEFORE mcu_power_on,
+# to return the shared N9 MCU to boot-ROM state so the ROM-patch download protocol
+# is serviced (PATCH_SEM_CONTROL answers). All EP0 UHW/unified control transfers,
+# no bulk I/O — safe on a warm chip and before any DMA bring-up. Addresses from
+# mt792x_regs.h. The UHW bus is reachable on Linux (verified by probe_wfsys_buses.py);
+# the historic Errno-5 was WinUSB-only.
+MT_CBTOP_RGU_WF_SUBSYS_RST               = 0x70002600
+MT_CBTOP_RGU_WF_SUBSYS_RST_WF_WHOLE_PATH = 0x00000001   # BIT(0)
+MT_UDMA_CONN_INFRA_STATUS                = 0x74000a20
+MT_UDMA_CONN_WFSYS_INIT_DONE             = 0x00400000   # BIT(22)
+MT_UDMA_CONN_INFRA_STATUS_SEL            = 0x74000a24
+MT_WL_RX_BUSY                            = 0x40000000   # BIT(30), in MT_UDMA_WLCFG_0
+MT_WL_TX_BUSY                            = 0x80000000   # BIT(31), in MT_UDMA_WLCFG_0
+MT792x_WFSYS_INIT_RETRY_COUNT           = 10
+
 
 # ===========================================================================
 # Post-boot device init. All reachable over the unified bus (0x5F/0xDF) like
