@@ -330,8 +330,26 @@ def _pairs_ignoring_akm(hs: Handshake) -> List[CrackablePair]:
 
 # ----- hc22000 emission ------------------------------------------------------
 
+def anonce_candidates(hs: Handshake, pair: "CrackablePair") -> List[bytes]:
+    """Every distinct ANonce the station might have hashed: the paired donor first
+    (fast path), then every other M1/M3 Key Nonce in the capture. The online MIC
+    oracle must try each, because with several M1 retries the 'best' paired ANonce is
+    not always the one the station actually answered (hashcat bridges that with its
+    nonce-error-correction; the exact online compare cannot)."""
+    out: List[bytes] = []
+    def add(n: bytes) -> None:
+        if len(n) == _NONCE_LEN and n != _ZERO_NONCE and n not in out:
+            out.append(n)
+    add(pair.anonce_frame.nonce)
+    for f in hs.messages:
+        if f.msg_num in (1, 3):
+            add(f.nonce)
+    return out
+
+
 def mic_matches(candidate: str, ssid: str, hs: Handshake,
-                pair: Optional[CrackablePair] = None) -> bool:
+                pair: Optional[CrackablePair] = None,
+                anonce: Optional[bytes] = None) -> bool:
     """Online 4-way MIC oracle: would ``candidate`` produce the keystone's MIC over
     its EAPOL bytes? ``pair`` defaults to the best crackable pair in ``hs``. Routes
     through ``crack.wpa_psk`` (PMK+PTK+KCK then HMAC over the MIC-zeroed payload), so
@@ -346,7 +364,8 @@ def mic_matches(candidate: str, ssid: str, hs: Handshake,
     payload[_MIC_OFFSET: _MIC_OFFSET + _MIC_LEN] = _ZERO_MIC
     aa = bytes.fromhex(hs.bssid.replace(":", ""))
     spa = bytes.fromhex(hs.client_mac.replace(":", ""))
-    expected = mic_for(candidate, ssid, aa, spa, pair.anonce_frame.nonce,
+    a_nonce = anonce if anonce is not None else pair.anonce_frame.nonce
+    expected = mic_for(candidate, ssid, aa, spa, a_nonce,
                        pair.snonce, bytes(payload))
     return expected == pair.mic_frame.mic
 

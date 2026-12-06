@@ -13,8 +13,8 @@ from typing import Callable, Iterator, Optional
 from airscope.campaigns.campaign import Campaign
 from airscope.campaigns.eviltwin.fake_ap import FakeAP
 from airscope.crack.external import find_wordlist, iter_candidates
-from airscope.crack.handshake import CrackablePair, crackable_pairs, mic_matches
-from airscope.crack.wpa_psk import eapol_mic, kck, pmk, ptk
+from airscope.crack.handshake import CrackablePair, crackable_pairs, mic_matches, anonce_candidates
+from airscope.crack.wpa_psk import mic_for
 from airscope.dot11 import build_deauth, str_to_mac
 from airscope.dot11.ap import beacon_clone, eapol_m3, eapol_m3_payload
 from airscope.models.handshake import Handshake, HandshakeMessage
@@ -271,9 +271,11 @@ class EvilTwinCampaign(Campaign):
         feed = self._candidate_source()
         if feed is None:
             return None
+        anonces = anonce_candidates(hs, pair)
         tried = 0
         for password in feed:
-            if mic_matches(password, self.ssid, hs, pair=pair):
+            if any(mic_matches(password, self.ssid, hs, pair=pair, anonce=a)
+                   for a in anonces):
                 return password
             tried += 1
             if tried >= _ONLINE_LIMIT:
