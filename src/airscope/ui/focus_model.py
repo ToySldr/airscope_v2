@@ -383,8 +383,8 @@ def derive_headline(ap, array, vault) -> list[str]:
     if isinstance(active, DeauthCampaign):
         deauth = active
         return ["[bold cyan]● Deauth[/bold cyan] forcing a re-handshake",
-                f"[dim]client acks:{deauth.client_acks}/{deauth.client_sent} · "
-                f"bcast:{deauth.bcast_sent}[/dim]"]
+                f"[dim]{deauth.client_sent} frames sent · "
+                f"{deauth.client_acks} client ACKs[/dim]"]
 
     # 4. Recovered credentials, when idle: WEP key / WPS PSK.
     if ap.wep_key is not None or vault.has_wep_key(ap):

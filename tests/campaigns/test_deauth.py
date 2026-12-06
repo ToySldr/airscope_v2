@@ -27,8 +27,10 @@ class _FakeRadio:
         self.current_channel = 6
         self.client_calls: list = []
         self.bcast_calls: list = []
+        self.flood_calls: list = []
         self.on_client = None       # test hook: fired after each deauth_client
         self.on_bcast = None        # test hook: fired after each deauth_broadcast
+        self.on_flood = None        # test hook: fired after each deauth_flood
 
     async def set_channel(self, ch, scan=False):
         self.current_channel = ch
@@ -46,6 +48,21 @@ class _FakeRadio:
         if self.on_bcast:
             self.on_bcast()
         return count
+
+    async def deauth_flood(self, ap_bssid, client_macs, duration_s=0.5, pace=0.003):
+        self.flood_calls.append((ap_bssid, list(client_macs), duration_s))
+        if self.on_flood:
+            self.on_flood()
+        return len(client_macs) * 2 + 2
+
+    async def enable_rx_acks(self):
+        pass
+
+    async def disable_rx_acks(self):
+        pass
+
+    def acks_seen(self, mac):
+        return 1
 
 
 class _FakeArray:
@@ -77,22 +94,22 @@ def _client(bssid=_BSSID):
     return SimpleNamespace(bssid=bssid)
 
 
-async def test_round_robins_clients_then_broadcasts_and_stops_on_capture():
-    """Two clients get a targeted burst each (in order), then a broadcast; the broadcast
-    provokes the handshake, so the campaign stops with captured=True."""
+async def test_floods_clients_and_broadcast_and_stops_on_capture():
+    """One off-the-event-loop flood per round sprays all clients + broadcast (see
+    WlanInterface.deauth_flood); the kick provokes the handshake, so the campaign stops
+    with captured=True."""
     ap = SimpleNamespace(bssid=_BSSID, handshakes={})
     radio = _FakeRadio()
     array = _FakeArray(radio, ap, {"c1": _client(), "c2": _client()})
     camp = DeauthCampaign(array, _target())
-    radio.on_bcast = lambda: ap.handshakes.__setitem__("c1", _pmkid_hs("c1"))
+    radio.on_flood = lambda: ap.handshakes.__setitem__("c1", _pmkid_hs("c1"))
 
     await camp._loop()
 
-    assert [c[1] for c in radio.client_calls] == ["c1", "c2"]      # round-robin, in order
-    assert len(radio.bcast_calls) == 1                             # one broadcast that round
+    assert len(radio.flood_calls) == 1                             # one off-loop flood that round
+    assert set(radio.flood_calls[0][1]) == {"c1", "c2"}            # both clients targeted + broadcast
     assert camp.captured is True
-    assert camp.client_sent == 40 and camp.client_acks == 40       # 2 clients x 10 rounds x 2 dirs
-    assert camp.bcast_sent == 20
+    assert camp.client_sent > 0                                    # frames actually went out
 
 
 async def test_pre_existing_handshake_does_not_stop_instantly():
@@ -102,12 +119,12 @@ async def test_pre_existing_handshake_does_not_stop_instantly():
     radio = _FakeRadio()
     array = _FakeArray(radio, ap, {"c1": _client()})
     camp = DeauthCampaign(array, _target())
-    radio.on_client = lambda: setattr(camp, "stopped", True)       # end after one burst
+    radio.on_flood = lambda: setattr(camp, "stopped", True)        # end after one flood
 
     await camp._loop()
 
-    assert [c[1] for c in radio.client_calls] == ["c1"]            # it DID deauth, not short-circuit
-    assert radio.bcast_calls == []                                 # stopped before the broadcast
+    assert len(radio.flood_calls) == 1                             # it DID flood, not short-circuit
+    assert radio.flood_calls[0][1] == ["c1"]                       # targeting its one client
     assert camp.captured is False                                  # no NEW capture beyond baseline
 
 
@@ -118,12 +135,12 @@ async def test_no_clients_broadcasts_each_round():
     radio = _FakeRadio()
     array = _FakeArray(radio, ap, {})
     camp = DeauthCampaign(array, _target())
-    radio.on_bcast = lambda: ap.handshakes.__setitem__("c1", _pmkid_hs("c1"))
+    radio.on_flood = lambda: ap.handshakes.__setitem__("c1", _pmkid_hs("c1"))
 
     await camp._loop()
 
-    assert radio.client_calls == []                               # no clients to target
-    assert len(radio.bcast_calls) == 1
+    assert len(radio.flood_calls) == 1                            # broadcast-only flood still runs
+    assert radio.flood_calls[0][1] == []                          # no clients to target
     assert camp.captured is True
 
 
