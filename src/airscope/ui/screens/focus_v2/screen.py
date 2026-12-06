@@ -271,7 +271,7 @@ class FocusViewV2(Screen):
         yield Footer()
 
     async def on_mount(self) -> None:
-        self._tick_timer = self.set_interval(1 / 10, self._tick)
+        self._tick_timer = self.set_interval(1 / 6, self._tick)
         self._distribute()
         await self._enter_target()
 

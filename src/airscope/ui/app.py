@@ -1,5 +1,8 @@
 import atexit
 import asyncio
+import ctypes
+import ctypes.util
+import gc
 import logging
 import os
 import signal
@@ -37,6 +40,20 @@ Header.ALLOW_SELECT = False
 HeaderTitle.ALLOW_SELECT = False
 HeaderIcon.ALLOW_SELECT = False
 HeaderClock.ALLOW_SELECT = False
+
+
+# Scanner/focus re-render many cells per second off live RX. That churn allocates and frees a
+# torrent of small Rich objects; glibc keeps the freed blocks in its arena instead of returning
+# them, so RSS ratchets up for hours until the Pi OOM-kills airscope (the "freeze"). A periodic
+# gc + malloc_trim hands the freed heap back to the OS and keeps RSS flat. glibc-only; a no-op
+# where malloc_trim is absent.
+_HEAP_RECLAIM_SEC = 30.0
+try:
+    _LIBC = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+    _HAVE_MALLOC_TRIM = hasattr(_LIBC, "malloc_trim")
+except Exception:
+    _LIBC = None
+    _HAVE_MALLOC_TRIM = False
 
 
 class AirscopeApp(App):
@@ -166,6 +183,17 @@ class AirscopeApp(App):
         self.push_screen("splash")
         self._device_timer = self.set_interval(0.5, self.device_watch.poll)
         self.call_after_refresh(self.device_watch.poll)
+        self._heap_timer = self.set_interval(_HEAP_RECLAIM_SEC, self._reclaim_heap)
+
+    def _reclaim_heap(self) -> None:
+        """Return freed heap to the OS so the scanner/focus render churn can't ratchet RSS into
+        an OOM kill. See the module note on _HEAP_RECLAIM_SEC."""
+        try:
+            gc.collect()
+            if _HAVE_MALLOC_TRIM:
+                _LIBC.malloc_trim(0)
+        except Exception:
+            pass
 
     def _on_devices_changed(self, current, arrived, departed) -> None:
         """DeviceWatch fired. On Splash, refresh the card list; mid-session, prompt to bring up

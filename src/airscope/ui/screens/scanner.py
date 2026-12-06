@@ -311,7 +311,7 @@ class ScannerView(Screen):
             yield table
             yield Label("", id="preview-strip")
             yield Label("[dim]waiting for interface[/dim]", id="scan-status")
-            yield SelectableRichLog(id="system-log", markup=True, highlight=True)
+            yield SelectableRichLog(id="system-log", markup=True, highlight=True, max_lines=3000)
         yield Footer()
 
     async def on_mount(self) -> None:
@@ -340,7 +340,7 @@ class ScannerView(Screen):
 
         if array:
             # 15 FPS in-place value updates and sort refreshes.
-            self._refresh_timer = self.set_interval(1 / 15, self.refresh_table)
+            self._refresh_timer = self.set_interval(1 / 8, self.refresh_table)
             self._pbc_timer = self.set_interval(1.0, self._poll_pbc)
             self._log_pbc_status()  # Auto-invade is ON by default
 
