@@ -1112,8 +1112,8 @@ class FocusViewV2(Screen):
             ap = camp.ap
             name = escape(ap.ssid or ap.bssid)
             self._log(treelog.branch(
-                f"[black bold on green] Password for {name}: "
-                f"\"{escape(camp.password)}\" (EvilTwin) [/black bold on green]"))
+                f"[black bold on orange1] Password for {name}: "
+                f"\"{escape(camp.password)}\" (EvilTwin) [/black bold on orange1]"))
         elif camp.captured:
             self._log("[bold green]✓ EvilTwin captured a crackable handshake[/bold green]")
         else:
@@ -1205,8 +1205,8 @@ class FocusViewV2(Screen):
                 f"[black bold on cyan]  WPS PIN for {ssid}: "
                 f"{escape(camp.state.found_pin)}  [/black bold on cyan]"))
             self._log(treelog.branch(
-                f"[black bold on green] Password for {ssid}: "
-                f"\"{escape(camp.state.found_psk or '')}\" [/black bold on green]"))
+                f"[black bold on orange1] Password for {ssid}: "
+                f"\"{escape(camp.state.found_psk or '')}\" [/black bold on orange1]"))
             try:
                 result = self.app.vault.save_wps_pin(
                     camp.target, camp.state.found_pin, camp.state.found_psk or "")
@@ -1252,8 +1252,8 @@ class FocusViewV2(Screen):
             ap.wps_pbc_psk = outcome.psk
             name = escape(outcome.ssid or ap.ssid or ap.bssid)
             self._log(treelog.branch(
-                f"[black bold on green] Password for {name}: "
-                f"\"{escape(outcome.psk)}\" [/black bold on green]"))
+                f"[black bold on orange1] Password for {name}: "
+                f"\"{escape(outcome.psk)}\" [/black bold on orange1]"))
             try:
                 result = self.app.vault.save_wps_pbc(ap, outcome.psk)
                 if result is None:

@@ -739,10 +739,10 @@ class ScannerView(Screen):
             msg = (f"[bold green]✓ WPS PIN[/bold green] on "
                    f"[bold cyan]{ap_label}[/bold cyan] = {escape(ev.value or '')}")
         elif ev.kind == CaptureKind.WPS_PSK:
-            msg = (f'[bold green]✓ WPS PSK[/bold green] on '
+            msg = (f'[bold orange1]✓ WPS PSK[/bold orange1] on '
                    f'[bold cyan]{ap_label}[/bold cyan] = "{escape(ev.value or "")}"')
         elif ev.kind == CaptureKind.WPS_PBC:
-            msg = (f'[bold green]✓ WPS PSK[/bold green] [dim](via PushButton)[/dim] on '
+            msg = (f'[bold orange1]✓ WPS PSK[/bold orange1] [dim](via PushButton)[/dim] on '
                    f'[bold cyan]{ap_label}[/bold cyan] = "{escape(ev.value or "")}"')
         else:
             return  # eapol events suppressed in scanner
